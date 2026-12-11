@@ -69,7 +69,7 @@ public extension PfLoader {
     /// and never evaluated, so listing our rules is not evidence that
     /// anything is filtered.
     func mainRulesetReferencesAnchor() throws -> Bool {
-        try mainRulesetRules().contains { $0.contains("anchor \"\(PfRuleset.anchor)\"") }
+        try mainRulesetRules().contains { $0.contains(PfConf.anchorLine) }
     }
 
     /// Rules that can end evaluation before pf ever reaches our anchor.
@@ -81,7 +81,7 @@ public extension PfLoader {
     func quickPassesBeforeAnchor() throws -> [String] {
         let rules = try mainRulesetRules()
         guard let ours = rules.firstIndex(where: {
-            $0.contains("anchor \"\(PfRuleset.anchor)\"")
+            $0.contains(PfConf.anchorLine)
         }) else { return [] }
         return rules[..<ours].filter { $0.contains("quick") && $0.hasPrefix("pass") }
     }
@@ -204,9 +204,7 @@ public struct Pfctl: PfLoader, Sendable {
     /// `load anchor` line is what puts rules there in the first place. One
     /// without the other is a half-installed state that looks fine.
     public func configLoadsAnchorFile() throws -> Bool {
-        try activeConfigLines(path: InstallPaths.pfConf).contains {
-            $0.contains("load anchor \"\(PfRuleset.anchor)\"")
-        }
+        PfConf.loadsAnchorFile(try configText(path: InstallPaths.pfConf))
     }
 
     public func mainRulesetRules() throws -> [String] {
@@ -229,27 +227,14 @@ public struct Pfctl: PfLoader, Sendable {
     }
 
     public func configReferencesAnchor(path: String) throws -> Bool {
-        // `anchor "x"` but not `load anchor "x"`: only the former makes pf
-        // evaluate the rules, and matching both would call a half-install
-        // healthy. ops/install.sh had exactly that bug.
-        try activeConfigLines(path: path).contains { line in
-            line.trimmingCharacters(in: .whitespaces)
-                .hasPrefix("anchor \"\(PfRuleset.anchor)\"")
-        }
+        PfConf.referencesAnchor(try configText(path: path))
     }
 
-    /// pf.conf's lines with comments and blanks dropped. A commented-out
-    /// anchor line is the state a careless edit leaves, and the one that
-    /// looks fine at a glance.
-    private func activeConfigLines(path: String) throws -> [String] {
+    private func configText(path: String) throws -> String {
         guard let text = try? String(contentsOfFile: path, encoding: .utf8) else {
             throw PfctlError("could not read \(path)")
         }
         return text
-            .split(separator: "\n", omittingEmptySubsequences: false)
-            .map(String.init)
-            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("#") }
-            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
     public func anchorRules() throws -> String {

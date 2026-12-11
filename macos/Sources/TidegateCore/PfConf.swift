@@ -25,7 +25,22 @@ public enum PfConf {
     public static var anchorLine: String { "anchor \"\(PfRuleset.anchor)\"" }
 
     public static func loadLine(anchorFile: String) -> String {
-        "load anchor \"\(PfRuleset.anchor)\" from \"\(anchorFile)\""
+        "load \(anchorLine) from \"\(anchorFile)\""
+    }
+
+    /// Does this pf.conf make pf evaluate our anchor? `anchor "x"`, not `load
+    /// anchor "x"`, which only fills it: matching both called a half-install
+    /// healthy, a bug ops/install.sh once had. The installer and doctor both
+    /// ask here, so they cannot disagree about a line.
+    public static func referencesAnchor(_ text: String) -> Bool {
+        activeLines(text).contains { $0.hasPrefix(anchorLine) }
+    }
+
+    /// Does this pf.conf load our anchor's rules from the file at boot? A line
+    /// that only mentions it later (`anchor "x" # load anchor ...`) does not:
+    /// doctor once said it did, while the installer said it did not.
+    public static func loadsAnchorFile(_ text: String) -> Bool {
+        activeLines(text).contains { $0.hasPrefix("load " + anchorLine) }
     }
 
     /// pf.conf with whichever of our two lines are missing appended, under a
@@ -33,9 +48,8 @@ public enum PfConf {
     /// that is present but commented out does not count: that is the state a
     /// careless edit leaves, and it references nothing.
     public static func adding(to text: String, anchorFile: String) -> String {
-        let active = activeLines(text)
-        let hasAnchor = active.contains { $0.hasPrefix(anchorLine) }
-        let hasLoad = active.contains { $0.hasPrefix("load " + anchorLine) }
+        let hasAnchor = referencesAnchor(text)
+        let hasLoad = loadsAnchorFile(text)
         guard !hasAnchor || !hasLoad else { return text }
 
         var out = text

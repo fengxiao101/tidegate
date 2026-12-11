@@ -51,6 +51,17 @@ final class PfConfTests: XCTestCase {
         XCTAssertEqual(PfConf.removing(from: added), "pass all\n")
     }
 
+    func testOnlyALineThatStartsWithOurLoadLineCounts() {
+        // Doctor read this as "reloaded at boot" while the installer read it
+        // as missing. It loads nothing: the text is in a comment.
+        let text = "anchor \"com.apple/*\" # load anchor \"tidegate\" from \"/etc/pf.anchors/tidegate\"\n"
+        XCTAssertFalse(PfConf.loadsAnchorFile(text))
+        XCTAssertFalse(PfConf.referencesAnchor(text))
+        let added = PfConf.adding(to: text, anchorFile: "/etc/pf.anchors/tidegate")
+        XCTAssertTrue(PfConf.loadsAnchorFile(added))
+        XCTAssertTrue(PfConf.referencesAnchor(added))
+    }
+
     func testAnUnrelatedBlankLineIsLeftAlone() {
         let text = "a\n\nb\n"
         XCTAssertEqual(PfConf.removing(from: text), text)

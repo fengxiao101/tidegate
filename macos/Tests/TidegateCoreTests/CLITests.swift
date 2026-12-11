@@ -106,6 +106,17 @@ final class CLITests: XCTestCase {
         }
     }
 
+    func testUnlockRefusesAnUnknownActionAndAMisplacedScope() throws {
+        try copyExample()
+        let bogus = try run(["unlock", "bogus"] + testSetup)
+        XCTAssertEqual(bogus.status, 2)
+        XCTAssertTrue(bogus.err.contains("unknown unlock action 'bogus'"), bogus.err)
+        // Confirm takes the request's scope; a --clients here would be ignored.
+        let scoped = try run(["unlock", "confirm", "--commit", "--clients", "phone"] + testSetup)
+        XCTAssertEqual(scoped.status, 2)
+        XCTAssertTrue(scoped.err.contains("the scope comes from the request"), scoped.err)
+    }
+
     // MARK: - Read-only commands
 
     func testValidateAcceptsTheExampleAndRefusesABrokenPolicy() throws {

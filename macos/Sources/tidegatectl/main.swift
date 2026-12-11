@@ -841,28 +841,46 @@ func runWatchdog(_ options: Options) throws -> Int32 {
 /// The commitment layer. Mirrors the box's `tidegate unlock <action>`
 /// exactly — same actions, same rules about --clients — because someone who
 /// uses both should not have to remember which is which.
-func runUnlock(_ options: Options) throws -> Int32 {
-    let actions = ["status", "request", "confirm", "cancel", "emergency"]
-    guard let action = options.paths.first, options.paths.count == 1 else {
-        throw Failure("unlock needs exactly one action: \(actions.joined(separator: " | "))")
+/// `unlock`'s actions: the same set, with the same rules, as the box's
+/// `tidegate unlock <action>`.
+enum UnlockAction: String, CaseIterable {
+    case status, request, confirm, cancel, emergency
+
+    /// Only the two that START an unlock take a scope. Confirm uses the scope
+    /// stored with the request, so accepting --clients there would silently
+    /// ignore it.
+    var takesScope: Bool { self == .request || self == .emergency }
+
+    /// Changes what the daemon applies, now or once a wait is served.
+    var concernsTheDaemon: Bool { self == .request || self == .confirm || self == .emergency }
+
+    func perform(on lock: LockKeeper, scope: Set<String>?, at moment: Instant) throws {
+        switch self {
+        case .status:    break
+        case .request:   _ = try lock.request(scope: scope, at: moment)
+        case .confirm:   _ = try lock.confirm(at: moment)
+        case .cancel:    _ = try lock.cancel(at: moment)
+        case .emergency: _ = try lock.emergency(scope: scope, at: moment)
+        }
     }
-    guard actions.contains(action) else {
-        throw Failure("unknown unlock action '\(action)'. One of: "
-            + actions.joined(separator: ", "))
+}
+
+func runUnlock(_ options: Options) throws -> Int32 {
+    let names = UnlockAction.allCases.map(\.rawValue)
+    guard let name = options.paths.first, options.paths.count == 1 else {
+        throw Failure("unlock needs exactly one action: \(names.joined(separator: " | "))")
+    }
+    guard let action = UnlockAction(rawValue: name) else {
+        throw Failure("unknown unlock action '\(name)'. One of: " + names.joined(separator: ", "))
     }
     let agent = try makeAgent(options)
     guard let lock = agent.lock else { throw Failure("no commitment layer configured") }
 
-    // Only the two actions that START an unlock take a scope. Confirm uses the
-    // scope stored with the request, so accepting --clients there would
-    // silently ignore it.
     var scope: Set<String>?
     if !options.clients.isEmpty {
-        guard action == "request" || action == "emergency" else {
-            throw Failure(
-                "--clients does not apply to `unlock \(action)`"
-                + (action == "confirm" ? " (the scope comes from the request)" : "")
-            )
+        guard action.takesScope else {
+            let why = action == .confirm ? " (the scope comes from the request)" : ""
+            throw Failure("--clients does not apply to `unlock \(name)`\(why)")
         }
         let unknown = options.clients.filter { agent.policy.clients[$0] == nil }
         guard unknown.isEmpty else {
@@ -872,28 +890,27 @@ func runUnlock(_ options: Options) throws -> Int32 {
     }
 
     let moment = Instant.now()
-    if action != "status" {
+    if action != .status {
         guard options.commit else {
-            print("DRY RUN — `unlock \(action)` would change the lock. "
+            print("DRY RUN — `unlock \(name)` would change the lock. "
                 + "Add --commit (as root) to mean it.")
             printLock(lock, agent, at: moment)
             return 0
         }
-        switch action {
-        case "request":   _ = try lock.request(scope: scope, at: moment)
-        case "confirm":   _ = try lock.confirm(at: moment)
-        case "cancel":    _ = try lock.cancel(at: moment)
-        case "emergency": _ = try lock.emergency(scope: scope, at: moment)
-        default: throw Failure("unhandled action '\(action)'")
-        }
+        try action.perform(on: lock, scope: scope, at: moment)
     }
 
     printLock(lock, agent, at: moment)
-    if ["request", "confirm", "emergency"].contains(action) {
+    if action.concernsTheDaemon {
         print("The daemon picks this up within one tick; "
             + "or run `apply --commit` to apply it now.")
     }
     return 0
+}
+
+/// nil means every client: an unlock with no --clients.
+func describeScope(_ scope: Set<String>?) -> String {
+    scope?.sorted().joined(separator: ", ") ?? "every client"
 }
 
 func printLock(_ lock: LockKeeper, _ agent: MacAgent, at moment: Instant) {
@@ -914,12 +931,10 @@ func printLock(_ lock: LockKeeper, _ agent: MacAgent, at moment: Instant) {
         print("  \(minutes) min \(what)")
     }
     if let grant = state.grant, phase == .granted {
-        let who = grant.scope?.sorted().joined(separator: ", ") ?? "every client"
-        print("  for: \(who)\(grant.emergency ? " (emergency)" : "")")
+        print("  for: \(describeScope(grant.scope))\(grant.emergency ? " (emergency)" : "")")
     }
     if let pending = state.pending, phase != .idle, phase != .granted {
-        let who = pending.scope?.sorted().joined(separator: ", ") ?? "every client"
-        print("  for: \(who)")
+        print("  for: \(describeScope(pending.scope))")
     }
     let left = lock.settings.emergencyAllowance - state.emergenciesUsed
     print("  emergencies: \(state.emergenciesUsed) used, \(max(0, left)) left "

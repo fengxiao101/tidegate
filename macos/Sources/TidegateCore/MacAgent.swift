@@ -683,9 +683,9 @@ public struct MacAgent {
             }
             return AgentCheck(
                 name, .fail,
-                "\(InstallPaths.pfConf) has no anchor \"\(PfRuleset.anchor)\" line, so "
+                "\(InstallPaths.pfConf) has no \(PfConf.anchorLine) line, so "
                 + "the rules will be loaded but never evaluated after a reboot",
-                "Run the installer, or add: anchor \"\(PfRuleset.anchor)\""
+                "Run the installer, or add: \(PfConf.anchorLine)"
             )
         } catch {
             return AgentCheck(name, .fail, "\(error)",
@@ -720,7 +720,7 @@ public struct MacAgent {
             case (false, _):
                 return AgentCheck(
                     name, .fail,
-                    "pf.conf has no `load anchor \"\(PfRuleset.anchor)\"` line, so "
+                    "pf.conf has no `load \(PfConf.anchorLine)` line, so "
                     + "after a reboot the anchor is empty until the daemon starts",
                     "Run the installer to add it."
                 )

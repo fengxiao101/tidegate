@@ -109,7 +109,9 @@ consolidation. Each is cheap to pick up; none is a safety risk now.
 *Since done (checkpoint 12):* the Mac records `failed_closed`, and both
 layers now record it once per failure rather than on every tick (on the box,
 a line every 30 seconds was flash wear); the CLI is tested through its
-binary.
+binary; and the two pf.conf readers are one (`PfConf`), on the stricter rule
+— a line must start with ours — because the looser one let doctor report a
+boot reload that a commented line could not perform.
 
 **D25 — 2026-12-11. Renamed Gatekeeper to Tidegate, before anyone
 installed it.** "Gatekeeper" is the name of macOS's own app-security feature,
@@ -489,4 +491,5 @@ reload on SIGHUP but match exact names only, so `reddit.com` would not cover
   child its own process group. The Mac records `failed_closed`; both layers
   record it once per failure, not every tick. CI gained a Python 3.13 job and
   a weekly mutation run, split so each layer's mutants run where all of its
-  tests can. 371 Python and 221 Swift tests; 129 mutations.
+  tests can. Then the two pf.conf readers became one (D26), and `unlock`'s
+  actions an enum. 371 Python and 223 Swift tests; 130 mutations.

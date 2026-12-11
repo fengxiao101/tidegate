@@ -62,6 +62,7 @@ INSTALL_SH = ROOT / "macos/ops/install.sh"
 UNINSTALL_SH = ROOT / "macos/ops/uninstall.sh"
 PFCTL_SWIFT = ROOT / "macos/Sources/TidegateCore/Pfctl.swift"
 CLI_SWIFT = ROOT / "macos/Sources/tidegatectl/main.swift"
+PFCONF_SWIFT = ROOT / "macos/Sources/TidegateCore/PfConf.swift"
 UI_PY = ROOT / "box/tidegate/ui.py"
 AUDIT_PY = ROOT / "box/tidegate/audit.py"
 POLICY_SWIFT = ROOT / "macos/Sources/TidegateCore/Policy.swift"
@@ -473,6 +474,9 @@ _TABLE = [
      "        guard !wasAlready else { return }", "        guard true else { return }", "full"),
     ("swift", AGENT_SWIFT, "mac: failing closed is never recorded",
      "        guard !wasAlready else { return }", "        return", "full"),
+    ("swift", PFCONF_SWIFT, "pf.conf: a load line in a comment counts as loading",
+     '        activeLines(text).contains { $0.hasPrefix("load " + anchorLine) }',
+     '        activeLines(text).contains { $0.contains("load " + anchorLine) }', "full"),
     ("swift", CLI_SWIFT, "cli: a committed change with another policy goes through",
      "        try refuseUnsafeInvocation(command, options)\n", "", "full"),
     ("swift", CLI_SWIFT, "cli: run starts without saying whether it enforces",
