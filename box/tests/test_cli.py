@@ -545,5 +545,16 @@ class ForcedChangesAreRecorded(unittest.TestCase):
         self.assertEqual((entry.detail.get("forced"), entry.detail.get("by")), (True, "uninstall"))
 
 
+
+class VersionIsPrintable(unittest.TestCase):
+    def test_version_names_the_release(self):
+        import tidegate
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as done:
+            main(["--version"])
+        self.assertEqual(done.exception.code, 0)
+        self.assertEqual(out.getvalue().strip(), f"tidegate {tidegate.__version__}")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -209,6 +209,7 @@ check-all.sh       every check in one command
 .github/           the same checks, run on GitHub
 SECURITY.md        reporting a way around the block
 CONTRIBUTING.md    the checks to run, and the rules that matter most
+CHANGELOG.md       what each release changed
 LICENSE            MIT
 CLAUDE.md          instructions for the AI assistant that helps build this
 ```

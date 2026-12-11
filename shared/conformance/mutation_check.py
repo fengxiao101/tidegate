@@ -63,6 +63,7 @@ UNINSTALL_SH = ROOT / "macos/ops/uninstall.sh"
 PFCTL_SWIFT = ROOT / "macos/Sources/TidegateCore/Pfctl.swift"
 CLI_SWIFT = ROOT / "macos/Sources/tidegatectl/main.swift"
 PFCONF_SWIFT = ROOT / "macos/Sources/TidegateCore/PfConf.swift"
+RELEASE_SWIFT = ROOT / "macos/Sources/TidegateCore/Release.swift"
 UI_PY = ROOT / "box/tidegate/ui.py"
 AUDIT_PY = ROOT / "box/tidegate/audit.py"
 POLICY_SWIFT = ROOT / "macos/Sources/TidegateCore/Policy.swift"
@@ -464,6 +465,9 @@ _TABLE = [
     ("swift", FLAGS_SWIFT, "installed state: a committed apply skips the client and edit checks",
      "        commit && followsPolicyInForce.contains(command)",
      "        false && followsPolicyInForce.contains(command)", "full"),
+    # Run by the Python suite: its test reads the Swift file.
+    ("python", RELEASE_SWIFT, "release: the layers name different versions",
+     '    public static let version = "', '    public static let version = "9.', "full"),
     ("python", MAIN_PY, "box: a forced change past a damaged policy goes unrecorded",
      '    if args.command == "record-forced":\n        return\n', "", "full"),
     ("python", ENFORCER_PY, "box: failing closed is recorded on every tick",

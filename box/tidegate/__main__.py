@@ -27,8 +27,8 @@ import sys
 import threading
 from pathlib import Path
 
-from . import (audit, dns, doctor, files, heartbeat, lock as lock_module, ruleset,
-               schedule, strictness, ui)
+from . import (__version__, audit, dns, doctor, files, heartbeat, lock as lock_module,
+               ruleset, schedule, strictness, ui)
 from .enforcer import Enforcer
 from .policy import MODE_NAMES, Mode, Policy, last_good_path, load
 from .errors import TidegateError, PolicyError
@@ -54,6 +54,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="tidegate", description="Layer 0 of the internet blocker."
     )
+    parser.add_argument("--version", action="version", version=f"tidegate {__version__}")
     parser.add_argument(
         "--policy",
         type=Path,

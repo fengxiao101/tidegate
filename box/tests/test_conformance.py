@@ -335,5 +335,19 @@ class StrictnessConformance(unittest.TestCase):
         self.assertEqual(wrong, [], "\n  " + "\n  ".join(wrong))
 
 
+
+class OneReleaseNumber(unittest.TestCase):
+    """Both layers ship as one release, so they must name one version."""
+
+    def test_the_box_and_the_mac_carry_the_same_version(self):
+        import re
+        import tidegate
+        swift = (Path(__file__).resolve().parents[2]
+                 / "macos/Sources/TidegateCore/Release.swift").read_text()
+        mac = re.search(r'version = "([^"]+)"', swift)
+        self.assertIsNotNone(mac, "no version in Release.swift")
+        self.assertEqual(mac.group(1), tidegate.__version__)
+
+
 if __name__ == "__main__":
     unittest.main()

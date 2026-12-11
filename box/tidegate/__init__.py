@@ -22,4 +22,6 @@
 #   ui         status page and unlock buttons
 #   __main__   CLI
 
+#: One number for both layers: macos/Sources/TidegateCore/Release.swift carries
+#: the same, and tests/test_conformance.py checks they agree.
 __version__ = "0.1.0"

@@ -3,6 +3,7 @@
 // codes — and one of its jobs is refusing unsafe invocations. Every case here
 // runs without root and writes only to a temporary directory.
 import Foundation
+import TidegateCore
 import XCTest
 
 final class CLITests: XCTestCase {
@@ -67,6 +68,12 @@ final class CLITests: XCTestCase {
     }
 
     // MARK: - Refusals
+
+    func testVersionNamesTheRelease() throws {
+        let result = try run("--version")
+        XCTAssertEqual(result.status, 0)
+        XCTAssertEqual(result.out, "tidegatectl \(Release.version)\n")
+    }
 
     func testAnUnknownCommandIsAnError() throws {
         let result = try run("bogus")

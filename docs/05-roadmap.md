@@ -496,3 +496,7 @@ reload on SIGHUP but match exact names only, so `reddit.com` would not cover
   tests can. Then the two pf.conf readers became one (D26), and `unlock`'s
   actions an enum, and the box gained `record-forced`. 373 Python and 223
   Swift tests; 131 mutations.
+- **2026-12-11, checkpoint 13.** Released v0.1.0. Both tools gained
+  `--version`, and a test fails if the box and the Mac name different
+  versions. CHANGELOG.md says what the release is and, first, what is not
+  yet proven. 375 Python and 224 Swift tests; 132 mutations.

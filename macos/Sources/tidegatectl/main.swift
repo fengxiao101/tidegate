@@ -48,7 +48,11 @@ func parse(_ arguments: [String]) throws -> (command: String, options: Options) 
     var remaining = arguments
     var options = Options()
     guard let command = remaining.first, !command.hasPrefix("-") else {
-        return (remaining.first == "--help" ? "help" : "", options)
+        switch remaining.first {
+        case "--help": return ("help", options)
+        case "--version": return ("version", options)
+        default: return ("", options)
+        }
     }
     remaining.removeFirst()
 
@@ -149,7 +153,8 @@ struct Failure: Error, CustomStringConvertible {
 }
 
 let usage = """
-tidegatectl — macOS enforcement for the internet blocker
+tidegatectl \(Release.version) — macOS enforcement for the internet blocker
+(--version prints just the version)
 
   validate   check the policy file and show what it means
   status     what this Mac's mode is right now
@@ -983,6 +988,10 @@ func main() -> Int32 {
     let arguments = Array(CommandLine.arguments.dropFirst())
     do {
         let (command, options) = try parse(arguments)
+        if command == "version" {
+            print("tidegatectl \(Release.version)")
+            return 0
+        }
         if options.help || command.isEmpty || command == "help" {
             print(usage)
             return command.isEmpty && !options.help ? 2 : 0
