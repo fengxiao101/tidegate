@@ -181,14 +181,7 @@ if [ -n "$LOOSER" ]; then
     say "FORCED: loosening the policy while a block is in force - recording it."
     if [ "$COMMIT" -eq 1 ]; then
         mkdir -p "$(dirname "$LEDGER")"
-        PYTHONPATH=$SOURCE python3 -c '
-import sys
-from datetime import datetime, timezone
-from tidegate import audit
-audit.AuditLog(sys.argv[1]).record(
-    audit.ENFORCEMENT_CLEARED, datetime.now(timezone.utc),
-    forced=True, by="install", reason="policy replaced during a block")
-' "$LEDGER"
+        new_code --audit-log "$LEDGER" record-forced install --commit >/dev/null
     fi
 fi
 say ""

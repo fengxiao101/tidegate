@@ -155,6 +155,11 @@ def _build_parser() -> argparse.ArgumentParser:
     log_cmd = sub.add_parser("log", help="recent audit events")
     log_cmd.add_argument("-n", "--count", type=int, default=20, help="how many")
 
+    forced_cmd = sub.add_parser(
+        "record-forced", help="record a forced install or uninstall (for ops/)")
+    forced_cmd.add_argument("action", choices=("install", "uninstall"))
+    _add_commit_flag(forced_cmd)
+
     clear_cmd = sub.add_parser("clear", help="remove all enforcement")
     clear_cmd.add_argument(
         "--force",
@@ -398,6 +403,19 @@ def cmd_compare(policy: Policy, new_path: Path) -> int:
     return 1
 
 
+def cmd_record_forced(audit_log: Path, action: str, *, commit: bool) -> int:
+    """A change forced through during a block, into the ledger: one writer
+    for install.sh and uninstall.sh, with the fields the Mac's
+    `tidegatectl record-forced` writes."""
+    if not commit:
+        _say_dry_run(f"a forced {action} would be recorded in {audit_log}")
+        return 0
+    audit.AuditLog(audit_log).record(
+        audit.ENFORCEMENT_CLEARED, datetime.now(timezone.utc), forced=True, by=action)
+    print(f"recorded in {audit_log}")
+    return 0
+
+
 def cmd_blocking(policy: Policy, lock: Lock) -> int:
     """yes (exit 0) or no (exit 1): is a block in force, for install.sh's and
     uninstall.sh's gates. The live table alone was not enough: `nft delete
@@ -428,9 +446,13 @@ def _refuse_a_foreign_policy(args: argparse.Namespace, paths: Paths) -> None:
     the Mac (CommandFlags.foreignPolicyRefusal).
     """
     # `serve` too: it builds a real lock over the given store, and its
-    # buttons used weak.json's settings (third adversarial review).
+    # buttons used weak.json's settings (third adversarial review). Not
+    # `record-forced`: it only appends to the ledger, and refusing it would
+    # lose the record of the very change it documents.
     changes_state = getattr(args, "commit", False) or args.command == "serve" or (
         args.command == "run" and not args.dry_run)
+    if args.command == "record-forced":
+        return
     if not changes_state or not files.same_file(paths.lock_store, lock_module.DEFAULT_STORE_PATH):
         return
     if not files.same_file(args.policy, DEFAULT_POLICY_PATH):
@@ -749,6 +771,10 @@ def main(argv: list[str] | None = None) -> int:
             )
         if args.command == "serve":
             return cmd_serve(args.policy, paths, port=args.port)
+        # Before the policy is loaded: an uninstall can be forced past a
+        # damaged or missing one, and must still be recorded.
+        if args.command == "record-forced":
+            return cmd_record_forced(paths.audit_log, args.action, commit=args.commit)
 
         if args.command == "blocking":
             # As the scheduler sees it: a damaged policy means the last-good

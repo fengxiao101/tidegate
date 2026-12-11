@@ -464,6 +464,8 @@ _TABLE = [
     ("swift", FLAGS_SWIFT, "installed state: a committed apply skips the client and edit checks",
      "        commit && followsPolicyInForce.contains(command)",
      "        false && followsPolicyInForce.contains(command)", "full"),
+    ("python", MAIN_PY, "box: a forced change past a damaged policy goes unrecorded",
+     '    if args.command == "record-forced":\n        return\n', "", "full"),
     ("python", ENFORCER_PY, "box: failing closed is recorded on every tick",
      "        if self._applied_text != panic_text:\n            self._record(",
      "        if True:\n            self._record(", "full"),

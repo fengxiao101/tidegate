@@ -22,7 +22,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from tidegate import nft, proc
+from tidegate import audit, nft, proc
 
 EXAMPLE_POLICY = Path(__file__).resolve().parents[2] / "shared/example-policy.json"
 from tidegate.__main__ import main
@@ -514,6 +514,35 @@ class ALooserPolicyLoadedByHandIsRecorded(unittest.TestCase):
             policy.write_text(json.dumps({**POLICY, "lock": {"unlock_delay_minutes": 99}}))
             cli._load_for_run(policy, ledger)
             self.assertEqual(audit.AuditLog(ledger).count(audit.POLICY_LOOSENED), 0)
+
+
+
+class ForcedChangesAreRecorded(unittest.TestCase):
+    """install.sh and uninstall.sh record a change forced through a block
+    with this one command, so the ledger has one writer."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.ledger = self.root / "audit.jsonl"
+
+    def test_a_dry_run_records_nothing(self):
+        code, out, _err = capture_main("--audit-log", str(self.ledger), "record-forced", "install")
+        self.assertEqual(code, 0)
+        self.assertIn("dry run", out)
+        self.assertFalse(self.ledger.exists())
+
+    def test_it_is_recorded_even_past_a_missing_policy(self):
+        # An uninstall can be forced past a damaged or missing policy; the
+        # installed-policy rule must not cost the one line saying it happened.
+        missing = self.root / "no-such-policy.json"
+        code, _out, err = capture_main("--policy", str(missing), "--audit-log", str(self.ledger),
+                                       "record-forced", "uninstall", "--commit")
+        self.assertEqual(code, 0, err)
+        entry = audit.AuditLog(self.ledger).last(audit.ENFORCEMENT_CLEARED)
+        self.assertIsNotNone(entry)
+        self.assertEqual((entry.detail.get("forced"), entry.detail.get("by")), (True, "uninstall"))
 
 
 if __name__ == "__main__":

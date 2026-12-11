@@ -52,6 +52,7 @@ with a dry run. The documented route is an OpenWrt router.
 | `doctor` | Is enforcement actually happening? Run this when in doubt. Also counts times our rules were removed behind our back, and warns if plaintext DNS is not forced through this box. |
 | `log` | Recent audit events. |
 | `blocking` | Is a block in force? Yes if the live table drops, or if the schedule and lock say a client should be blocked — reading the last-good copy when the policy is damaged, as the scheduler does. Deleting the table changes only the first. Exit 0 yes, 1 no; the install and uninstall scripts treat anything else as yes. |
+| `record-forced install\|uninstall --commit` | For the install scripts: records a change forced through during a block in the ledger. Never refused, even past a damaged policy, because refusing it would lose the record. |
 | `clear` | Remove all enforcement. Dry run unless `--commit`. Refused while a block is in force; `--force` overrides and is recorded. |
 
 ## The commitment layer

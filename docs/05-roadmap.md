@@ -109,7 +109,9 @@ consolidation. Each is cheap to pick up; none is a safety risk now.
 *Since done (checkpoint 12):* the Mac records `failed_closed`, and both
 layers now record it once per failure rather than on every tick (on the box,
 a line every 30 seconds was flash wear); the CLI is tested through its
-binary; and the two pf.conf readers are one (`PfConf`), on the stricter rule
+binary; the box's two install scripts write the ledger through one command
+(`tidegate record-forced`, as on the Mac); and the two pf.conf readers are one
+(`PfConf`), on the stricter rule
 — a line must start with ours — because the looser one let doctor report a
 boot reload that a commented line could not perform.
 
@@ -492,4 +494,5 @@ reload on SIGHUP but match exact names only, so `reddit.com` would not cover
   record it once per failure, not every tick. CI gained a Python 3.13 job and
   a weekly mutation run, split so each layer's mutants run where all of its
   tests can. Then the two pf.conf readers became one (D26), and `unlock`'s
-  actions an enum. 371 Python and 223 Swift tests; 130 mutations.
+  actions an enum, and the box gained `record-forced`. 373 Python and 223
+  Swift tests; 131 mutations.

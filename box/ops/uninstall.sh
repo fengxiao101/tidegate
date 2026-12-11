@@ -74,12 +74,8 @@ if [ "$BLOCKING" -eq 1 ]; then
     say "FORCED while a block is in force - recording it in the ledger."
     if [ "$COMMIT" -eq 1 ] && [ -d "$PREFIX/tidegate" ]; then
         # The package's own writer, so the ledger has exactly one.
-        PYTHONPATH=$PREFIX python3 -c '
-from datetime import datetime, timezone
-from tidegate import audit
-audit.AuditLog().record(audit.ENFORCEMENT_CLEARED, datetime.now(timezone.utc),
-                        forced=True, by="uninstall")
-' || echo "  warning: could not write the ledger" >&2
+        PYTHONPATH=$PREFIX python3 -m tidegate record-forced uninstall --commit >/dev/null \
+            || echo "  warning: could not write the ledger" >&2
     fi
 fi
 
