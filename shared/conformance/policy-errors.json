@@ -1,0 +1,894 @@
+{
+  "version": 1,
+  "note": "Policies every implementation must refuse. `mentions` is a substring the error message must contain, so a rejection says what is actually wrong.",
+  "cases": [
+    {
+      "name": "unsupported schema version",
+      "mentions": "version",
+      "policy": {
+        "version": 99,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": []
+      }
+    },
+    {
+      "name": "no clients at all",
+      "mentions": "clients",
+      "policy": {
+        "version": 1,
+        "clients": {},
+        "windows": []
+      }
+    },
+    {
+      "name": "client with no way to match it",
+      "mentions": "mac or ip",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "label": "nameless"
+          }
+        },
+        "windows": []
+      }
+    },
+    {
+      "name": "malformed MAC",
+      "mentions": "aa:bb:cc:dd:ee:ff",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "not-a-mac"
+          }
+        },
+        "windows": []
+      }
+    },
+    {
+      "name": "IP address out of range",
+      "mentions": "not a valid IP address",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "ip": "192.168.1.300"
+          }
+        },
+        "windows": []
+      }
+    },
+    {
+      "name": "a client must be one device, not a range",
+      "mentions": "single address",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "ip": "10.0.0.0/8"
+          }
+        },
+        "windows": []
+      }
+    },
+    {
+      "name": "unknown block mode",
+      "mentions": "unknown mode",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [
+          {
+            "name": "w",
+            "mode": "sort_of",
+            "days": [
+              "mon"
+            ],
+            "start": "09:00",
+            "end": "10:00"
+          }
+        ]
+      }
+    },
+    {
+      "name": "unknown day name",
+      "mentions": "unknown day",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [
+          {
+            "name": "w",
+            "mode": "block_all",
+            "days": [
+              "funday"
+            ],
+            "start": "09:00",
+            "end": "10:00"
+          }
+        ]
+      }
+    },
+    {
+      "name": "time not in HH:MM",
+      "mentions": "HH:MM",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [
+          {
+            "name": "w",
+            "mode": "block_all",
+            "days": [
+              "mon"
+            ],
+            "start": "9am",
+            "end": "10:00"
+          }
+        ]
+      }
+    },
+    {
+      "name": "hour out of range",
+      "mentions": "HH:MM",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [
+          {
+            "name": "w",
+            "mode": "block_all",
+            "days": [
+              "mon"
+            ],
+            "start": "25:00",
+            "end": "10:00"
+          }
+        ]
+      }
+    },
+    {
+      "name": "equal start and end is ambiguous, not zero-length or all-day",
+      "mentions": "ambiguous",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [
+          {
+            "name": "w",
+            "mode": "block_all",
+            "days": [
+              "mon"
+            ],
+            "start": "09:00",
+            "end": "09:00"
+          }
+        ]
+      }
+    },
+    {
+      "name": "window naming a client that does not exist",
+      "mentions": "unknown client",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [
+          {
+            "name": "w",
+            "mode": "block_all",
+            "days": [
+              "mon"
+            ],
+            "start": "09:00",
+            "end": "10:00",
+            "clients": [
+              "ghost"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "empty client list, which is not the same as omitting it",
+      "mentions": "empty",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [
+          {
+            "name": "w",
+            "mode": "block_all",
+            "days": [
+              "mon"
+            ],
+            "start": "09:00",
+            "end": "10:00",
+            "clients": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "exempt destination that is not an address",
+      "mentions": "not a valid IP address",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [],
+        "exempt_destinations": [
+          "my-printer"
+        ]
+      }
+    },
+    {
+      "name": "negative unlock delay",
+      "mentions": "lock.unlock_delay_minutes",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [],
+        "lock": {
+          "unlock_delay_minutes": -5
+        }
+      }
+    },
+    {
+      "name": "unresolvable timezone, caught at parse time not at 03:00",
+      "mentions": "timezone",
+      "policy": {
+        "version": 1,
+        "timezone": "America/New_Yrok",
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": []
+      }
+    },
+    {
+      "name": "24:00 is an end time only",
+      "mentions": "end time",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [
+          {
+            "name": "w",
+            "mode": "block_all",
+            "days": [
+              "mon"
+            ],
+            "start": "24:00",
+            "end": "06:00"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a sign in the hour",
+      "mentions": "HH:MM",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [
+          {
+            "name": "w",
+            "mode": "block_all",
+            "days": [
+              "mon"
+            ],
+            "start": "+9:00",
+            "end": "10:00"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a sign in the minutes",
+      "mentions": "HH:MM",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [
+          {
+            "name": "w",
+            "mode": "block_all",
+            "days": [
+              "mon"
+            ],
+            "start": "09:+5",
+            "end": "10:00"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a trailing newline",
+      "mentions": "windows[0]",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [
+          {
+            "name": "w",
+            "mode": "block_all",
+            "days": [
+              "mon"
+            ],
+            "start": "09:00",
+            "end": "23:59\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "digits that are not ASCII",
+      "mentions": "HH:MM",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [
+          {
+            "name": "w",
+            "mode": "block_all",
+            "days": [
+              "mon"
+            ],
+            "start": "١٢:٠٠",
+            "end": "13:00"
+          }
+        ]
+      }
+    },
+    {
+      "name": "an exemption with host bits set",
+      "mentions": "host bits",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [],
+        "exempt_destinations": [
+          "192.168.8.5/24"
+        ]
+      }
+    },
+    {
+      "name": "a /0 typo that would exempt everything",
+      "mentions": "covers too much",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [],
+        "exempt_destinations": [
+          "192.168.8.1/0"
+        ]
+      }
+    },
+    {
+      "name": "an exemption of the whole internet",
+      "mentions": "covers too much",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [],
+        "exempt_destinations": [
+          "0.0.0.0/0"
+        ]
+      }
+    },
+    {
+      "name": "an exemption wider than a /16 in IPv6",
+      "mentions": "covers too much",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [],
+        "exempt_destinations": [
+          "2000::/3"
+        ]
+      }
+    },
+    {
+      "name": "an unknown top-level key",
+      "mentions": "unknown key",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [],
+        "lock_settings": {
+          "unlock_delay_minutes": 60
+        }
+      }
+    },
+    {
+      "name": "an unknown lock key (a typo that meant the default)",
+      "mentions": "unknown key",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [],
+        "lock": {
+          "unlock_delay_minute": 60
+        }
+      }
+    },
+    {
+      "name": "an unknown client key",
+      "mentions": "unknown key",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff",
+            "macc": "x"
+          }
+        },
+        "windows": []
+      }
+    },
+    {
+      "name": "an unknown window key",
+      "mentions": "unknown key",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [
+          {
+            "name": "w",
+            "mode": "block_all",
+            "days": [
+              "mon"
+            ],
+            "start": "09:00",
+            "end": "10:00",
+            "start_time": "09:00"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a timezone abbreviation (fixed offset, no summer time)",
+      "mentions": "Area/Location",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [],
+        "timezone": "EST"
+      }
+    },
+    {
+      "name": "an abbreviation only one platform knows",
+      "mentions": "Area/Location",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [],
+        "timezone": "PST"
+      }
+    },
+    {
+      "name": "a GMT offset",
+      "mentions": "Area/Location",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [],
+        "timezone": "GMT-8"
+      }
+    },
+    {
+      "name": "an Etc zone (fixed, and its sign is backwards)",
+      "mentions": "Area/Location",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [],
+        "timezone": "Etc/GMT+8"
+      }
+    },
+    {
+      "name": "a SystemV zone (a fixed offset)",
+      "mentions": "Area/Location",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [],
+        "timezone": "SystemV/EST5"
+      }
+    },
+    {
+      "name": "a backward-compatibility alias",
+      "mentions": "Area/Location",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [],
+        "timezone": "US/Eastern"
+      }
+    },
+    {
+      "name": "utc in lower case",
+      "mentions": "Area/Location",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [],
+        "timezone": "utc"
+      }
+    },
+    {
+      "name": "an Area/Location name in the wrong case",
+      "mentions": "Area/Location",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [],
+        "timezone": "america/new_york"
+      }
+    },
+    {
+      "name": "an empty exempt destination (crashed the Mac)",
+      "mentions": "exempt_destinations[0]",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [],
+        "exempt_destinations": [
+          ""
+        ]
+      }
+    },
+    {
+      "name": "an exempt destination of just a slash (crashed the Mac)",
+      "mentions": "exempt_destinations[0]",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [],
+        "exempt_destinations": [
+          "/"
+        ]
+      }
+    },
+    {
+      "name": "a trailing slash (reached pf verbatim on the Mac)",
+      "mentions": "exempt_destinations[0]",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [],
+        "exempt_destinations": [
+          "192.168.1.0/"
+        ]
+      }
+    },
+    {
+      "name": "a zone index (reached nft verbatim on the box)",
+      "mentions": "exempt_destinations[0]",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [],
+        "exempt_destinations": [
+          "fe80::1%eth0"
+        ]
+      }
+    },
+    {
+      "name": "a zone-indexed client ip",
+      "mentions": "clients.a.ip",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "ip": "fe80::1%eth0"
+          }
+        },
+        "windows": []
+      }
+    },
+    {
+      "name": "a null timezone (the Mac read it as UTC)",
+      "mentions": "timezone",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [],
+        "timezone": null
+      }
+    },
+    {
+      "name": "a mac that is not a string (the Mac skipped it)",
+      "mentions": "clients.a.mac",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": 12,
+            "ip": "192.168.8.2"
+          }
+        },
+        "windows": []
+      }
+    },
+    {
+      "name": "a client key that injects an nft rule",
+      "mentions": "clients",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "printer\n        accept\n        #": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": []
+      }
+    },
+    {
+      "name": "a client key with a space",
+      "mentions": "clients",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "my laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": []
+      }
+    },
+    {
+      "name": "a client key that starts with a dash (reads as a flag)",
+      "mentions": "clients",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "-laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": []
+      }
+    },
+    {
+      "name": "a client key longer than 32",
+      "mentions": "clients",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": []
+      }
+    },
+    {
+      "name": "a domain that injects a dnsmasq directive",
+      "mentions": "blocked_domains[0]",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [],
+        "blocked_domains": [
+          "x.com\ndhcp-script=/tmp/run"
+        ]
+      }
+    },
+    {
+      "name": "a domain with a space",
+      "mentions": "blocked_domains[0]",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [],
+        "blocked_domains": [
+          "x .com"
+        ]
+      }
+    },
+    {
+      "name": "a domain with a slash",
+      "mentions": "blocked_domains[0]",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [],
+        "blocked_domains": [
+          "x.com/path"
+        ]
+      }
+    },
+    {
+      "name": "a label with a newline",
+      "mentions": "clients.a.label",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff",
+            "label": "Laptop\nFAKE LOG LINE"
+          }
+        },
+        "windows": []
+      }
+    },
+    {
+      "name": "a window name with a terminal escape",
+      "mentions": "windows[0].name",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "a": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [
+          {
+            "name": "w\u001b[2J",
+            "mode": "block_all",
+            "days": [
+              "mon"
+            ],
+            "start": "09:00",
+            "end": "10:00"
+          }
+        ]
+      }
+    }
+  ]
+}

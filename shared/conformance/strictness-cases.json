@@ -1,0 +1,1505 @@
+{
+  "_about": "Pairs of policies: is the new one at least as strict as the old, everywhere? 'stricter' cases must produce no loosenings; the others must name each 'mentions' string. Both layers: box/tests/test_conformance.py and the Mac's StrictnessConformanceTests. Used by both install gates.",
+  "old": {
+    "version": 1,
+    "timezone": "Europe/London",
+    "clients": {
+      "laptop": {
+        "mac": "aa:bb:cc:dd:ee:ff"
+      },
+      "tv": {
+        "mac": "11:22:33:44:55:66"
+      }
+    },
+    "windows": [
+      {
+        "name": "work",
+        "mode": "block_all",
+        "days": [
+          "weekdays"
+        ],
+        "start": "09:00",
+        "end": "17:00"
+      },
+      {
+        "name": "night",
+        "mode": "block_all",
+        "days": [
+          "everyday"
+        ],
+        "start": "23:00",
+        "end": "06:00"
+      },
+      {
+        "name": "evening",
+        "mode": "soft",
+        "days": [
+          "everyday"
+        ],
+        "start": "19:00",
+        "end": "23:00"
+      }
+    ],
+    "blocked_domains": [
+      "reddit.com",
+      "x.com"
+    ],
+    "exempt_destinations": [
+      "192.168.1.0/24"
+    ],
+    "lock": {
+      "unlock_delay_minutes": 15,
+      "confirm_window_minutes": 5,
+      "unlock_duration_minutes": 30,
+      "emergency_allowance": 3
+    }
+  },
+  "cases": [
+    {
+      "name": "the same policy",
+      "new": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          },
+          "tv": {
+            "mac": "11:22:33:44:55:66"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "weekdays"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          },
+          {
+            "name": "night",
+            "mode": "block_all",
+            "days": [
+              "everyday"
+            ],
+            "start": "23:00",
+            "end": "06:00"
+          },
+          {
+            "name": "evening",
+            "mode": "soft",
+            "days": [
+              "everyday"
+            ],
+            "start": "19:00",
+            "end": "23:00"
+          }
+        ],
+        "blocked_domains": [
+          "reddit.com",
+          "x.com"
+        ],
+        "exempt_destinations": [
+          "192.168.1.0/24"
+        ],
+        "lock": {
+          "unlock_delay_minutes": 15,
+          "confirm_window_minutes": 5,
+          "unlock_duration_minutes": 30,
+          "emergency_allowance": 3
+        }
+      },
+      "mentions": [],
+      "stricter": true
+    },
+    {
+      "name": "a new block window",
+      "new": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          },
+          "tv": {
+            "mac": "11:22:33:44:55:66"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "weekdays"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          },
+          {
+            "name": "night",
+            "mode": "block_all",
+            "days": [
+              "everyday"
+            ],
+            "start": "23:00",
+            "end": "06:00"
+          },
+          {
+            "name": "evening",
+            "mode": "soft",
+            "days": [
+              "everyday"
+            ],
+            "start": "19:00",
+            "end": "23:00"
+          },
+          {
+            "name": "lunch",
+            "mode": "block_all",
+            "days": [
+              "sat"
+            ],
+            "start": "12:00",
+            "end": "13:00"
+          }
+        ],
+        "blocked_domains": [
+          "reddit.com",
+          "x.com"
+        ],
+        "exempt_destinations": [
+          "192.168.1.0/24"
+        ],
+        "lock": {
+          "unlock_delay_minutes": 15,
+          "confirm_window_minutes": 5,
+          "unlock_duration_minutes": 30,
+          "emergency_allowance": 3
+        }
+      },
+      "mentions": [],
+      "stricter": true
+    },
+    {
+      "name": "a window extended",
+      "new": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          },
+          "tv": {
+            "mac": "11:22:33:44:55:66"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "weekdays"
+            ],
+            "start": "09:00",
+            "end": "18:00"
+          },
+          {
+            "name": "night",
+            "mode": "block_all",
+            "days": [
+              "everyday"
+            ],
+            "start": "23:00",
+            "end": "06:00"
+          },
+          {
+            "name": "evening",
+            "mode": "soft",
+            "days": [
+              "everyday"
+            ],
+            "start": "19:00",
+            "end": "23:00"
+          }
+        ],
+        "blocked_domains": [
+          "reddit.com",
+          "x.com"
+        ],
+        "exempt_destinations": [
+          "192.168.1.0/24"
+        ],
+        "lock": {
+          "unlock_delay_minutes": 15,
+          "confirm_window_minutes": 5,
+          "unlock_duration_minutes": 30,
+          "emergency_allowance": 3
+        }
+      },
+      "mentions": [],
+      "stricter": true
+    },
+    {
+      "name": "soft made block_all",
+      "new": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          },
+          "tv": {
+            "mac": "11:22:33:44:55:66"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "weekdays"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          },
+          {
+            "name": "night",
+            "mode": "block_all",
+            "days": [
+              "everyday"
+            ],
+            "start": "23:00",
+            "end": "06:00"
+          },
+          {
+            "name": "evening",
+            "mode": "block_all",
+            "days": [
+              "everyday"
+            ],
+            "start": "19:00",
+            "end": "23:00"
+          }
+        ],
+        "blocked_domains": [
+          "reddit.com",
+          "x.com"
+        ],
+        "exempt_destinations": [
+          "192.168.1.0/24"
+        ],
+        "lock": {
+          "unlock_delay_minutes": 15,
+          "confirm_window_minutes": 5,
+          "unlock_duration_minutes": 30,
+          "emergency_allowance": 3
+        }
+      },
+      "mentions": [],
+      "stricter": true
+    },
+    {
+      "name": "a new client",
+      "new": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          },
+          "tv": {
+            "mac": "11:22:33:44:55:66"
+          },
+          "phone": {
+            "mac": "aa:aa:aa:aa:aa:aa"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "weekdays"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          },
+          {
+            "name": "night",
+            "mode": "block_all",
+            "days": [
+              "everyday"
+            ],
+            "start": "23:00",
+            "end": "06:00"
+          },
+          {
+            "name": "evening",
+            "mode": "soft",
+            "days": [
+              "everyday"
+            ],
+            "start": "19:00",
+            "end": "23:00"
+          }
+        ],
+        "blocked_domains": [
+          "reddit.com",
+          "x.com"
+        ],
+        "exempt_destinations": [
+          "192.168.1.0/24"
+        ],
+        "lock": {
+          "unlock_delay_minutes": 15,
+          "confirm_window_minutes": 5,
+          "unlock_duration_minutes": 30,
+          "emergency_allowance": 3
+        }
+      },
+      "mentions": [],
+      "stricter": true
+    },
+    {
+      "name": "an exemption narrowed to one device in it",
+      "new": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          },
+          "tv": {
+            "mac": "11:22:33:44:55:66"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "weekdays"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          },
+          {
+            "name": "night",
+            "mode": "block_all",
+            "days": [
+              "everyday"
+            ],
+            "start": "23:00",
+            "end": "06:00"
+          },
+          {
+            "name": "evening",
+            "mode": "soft",
+            "days": [
+              "everyday"
+            ],
+            "start": "19:00",
+            "end": "23:00"
+          }
+        ],
+        "blocked_domains": [
+          "reddit.com",
+          "x.com"
+        ],
+        "exempt_destinations": [
+          "192.168.1.20"
+        ],
+        "lock": {
+          "unlock_delay_minutes": 15,
+          "confirm_window_minutes": 5,
+          "unlock_duration_minutes": 30,
+          "emergency_allowance": 3
+        }
+      },
+      "mentions": [],
+      "stricter": true
+    },
+    {
+      "name": "a longer unlock delay, fewer emergencies",
+      "new": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          },
+          "tv": {
+            "mac": "11:22:33:44:55:66"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "weekdays"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          },
+          {
+            "name": "night",
+            "mode": "block_all",
+            "days": [
+              "everyday"
+            ],
+            "start": "23:00",
+            "end": "06:00"
+          },
+          {
+            "name": "evening",
+            "mode": "soft",
+            "days": [
+              "everyday"
+            ],
+            "start": "19:00",
+            "end": "23:00"
+          }
+        ],
+        "blocked_domains": [
+          "reddit.com",
+          "x.com"
+        ],
+        "exempt_destinations": [
+          "192.168.1.0/24"
+        ],
+        "lock": {
+          "unlock_delay_minutes": 60,
+          "confirm_window_minutes": 5,
+          "unlock_duration_minutes": 30,
+          "emergency_allowance": 1
+        }
+      },
+      "mentions": [],
+      "stricter": true
+    },
+    {
+      "name": "a domain added",
+      "new": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          },
+          "tv": {
+            "mac": "11:22:33:44:55:66"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "weekdays"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          },
+          {
+            "name": "night",
+            "mode": "block_all",
+            "days": [
+              "everyday"
+            ],
+            "start": "23:00",
+            "end": "06:00"
+          },
+          {
+            "name": "evening",
+            "mode": "soft",
+            "days": [
+              "everyday"
+            ],
+            "start": "19:00",
+            "end": "23:00"
+          }
+        ],
+        "blocked_domains": [
+          "reddit.com",
+          "x.com",
+          "youtube.com"
+        ],
+        "exempt_destinations": [
+          "192.168.1.0/24"
+        ],
+        "lock": {
+          "unlock_delay_minutes": 15,
+          "confirm_window_minutes": 5,
+          "unlock_duration_minutes": 30,
+          "emergency_allowance": 3
+        }
+      },
+      "mentions": [],
+      "stricter": true
+    },
+    {
+      "name": "a window shortened",
+      "new": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          },
+          "tv": {
+            "mac": "11:22:33:44:55:66"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "weekdays"
+            ],
+            "start": "09:00",
+            "end": "16:00"
+          },
+          {
+            "name": "night",
+            "mode": "block_all",
+            "days": [
+              "everyday"
+            ],
+            "start": "23:00",
+            "end": "06:00"
+          },
+          {
+            "name": "evening",
+            "mode": "soft",
+            "days": [
+              "everyday"
+            ],
+            "start": "19:00",
+            "end": "23:00"
+          }
+        ],
+        "blocked_domains": [
+          "reddit.com",
+          "x.com"
+        ],
+        "exempt_destinations": [
+          "192.168.1.0/24"
+        ],
+        "lock": {
+          "unlock_delay_minutes": 15,
+          "confirm_window_minutes": 5,
+          "unlock_duration_minutes": 30,
+          "emergency_allowance": 3
+        }
+      },
+      "mentions": [
+        "laptop: allow at mon 16:00, where it was block_all"
+      ],
+      "stricter": false
+    },
+    {
+      "name": "a window removed",
+      "new": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          },
+          "tv": {
+            "mac": "11:22:33:44:55:66"
+          }
+        },
+        "windows": [
+          {
+            "name": "night",
+            "mode": "block_all",
+            "days": [
+              "everyday"
+            ],
+            "start": "23:00",
+            "end": "06:00"
+          },
+          {
+            "name": "evening",
+            "mode": "soft",
+            "days": [
+              "everyday"
+            ],
+            "start": "19:00",
+            "end": "23:00"
+          }
+        ],
+        "blocked_domains": [
+          "reddit.com",
+          "x.com"
+        ],
+        "exempt_destinations": [
+          "192.168.1.0/24"
+        ],
+        "lock": {
+          "unlock_delay_minutes": 15,
+          "confirm_window_minutes": 5,
+          "unlock_duration_minutes": 30,
+          "emergency_allowance": 3
+        }
+      },
+      "mentions": [
+        "laptop: allow at mon 09:00, where it was block_all"
+      ],
+      "stricter": false
+    },
+    {
+      "name": "the midnight half of a window removed",
+      "new": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          },
+          "tv": {
+            "mac": "11:22:33:44:55:66"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "weekdays"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          },
+          {
+            "name": "night",
+            "mode": "block_all",
+            "days": [
+              "everyday"
+            ],
+            "start": "23:00",
+            "end": "24:00"
+          },
+          {
+            "name": "evening",
+            "mode": "soft",
+            "days": [
+              "everyday"
+            ],
+            "start": "19:00",
+            "end": "23:00"
+          }
+        ],
+        "blocked_domains": [
+          "reddit.com",
+          "x.com"
+        ],
+        "exempt_destinations": [
+          "192.168.1.0/24"
+        ],
+        "lock": {
+          "unlock_delay_minutes": 15,
+          "confirm_window_minutes": 5,
+          "unlock_duration_minutes": 30,
+          "emergency_allowance": 3
+        }
+      },
+      "mentions": [
+        "laptop: allow at mon 00:00, where it was block_all"
+      ],
+      "stricter": false
+    },
+    {
+      "name": "block_all made soft",
+      "new": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          },
+          "tv": {
+            "mac": "11:22:33:44:55:66"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "soft",
+            "days": [
+              "weekdays"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          },
+          {
+            "name": "night",
+            "mode": "block_all",
+            "days": [
+              "everyday"
+            ],
+            "start": "23:00",
+            "end": "06:00"
+          },
+          {
+            "name": "evening",
+            "mode": "soft",
+            "days": [
+              "everyday"
+            ],
+            "start": "19:00",
+            "end": "23:00"
+          }
+        ],
+        "blocked_domains": [
+          "reddit.com",
+          "x.com"
+        ],
+        "exempt_destinations": [
+          "192.168.1.0/24"
+        ],
+        "lock": {
+          "unlock_delay_minutes": 15,
+          "confirm_window_minutes": 5,
+          "unlock_duration_minutes": 30,
+          "emergency_allowance": 3
+        }
+      },
+      "mentions": [
+        "laptop: soft at mon 09:00, where it was block_all"
+      ],
+      "stricter": false
+    },
+    {
+      "name": "a window narrowed to one client",
+      "new": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          },
+          "tv": {
+            "mac": "11:22:33:44:55:66"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "weekdays"
+            ],
+            "start": "09:00",
+            "end": "17:00",
+            "clients": [
+              "laptop"
+            ]
+          },
+          {
+            "name": "night",
+            "mode": "block_all",
+            "days": [
+              "everyday"
+            ],
+            "start": "23:00",
+            "end": "06:00"
+          },
+          {
+            "name": "evening",
+            "mode": "soft",
+            "days": [
+              "everyday"
+            ],
+            "start": "19:00",
+            "end": "23:00"
+          }
+        ],
+        "blocked_domains": [
+          "reddit.com",
+          "x.com"
+        ],
+        "exempt_destinations": [
+          "192.168.1.0/24"
+        ],
+        "lock": {
+          "unlock_delay_minutes": 15,
+          "confirm_window_minutes": 5,
+          "unlock_duration_minutes": 30,
+          "emergency_allowance": 3
+        }
+      },
+      "mentions": [
+        "tv: allow at mon 09:00, where it was block_all"
+      ],
+      "stricter": false
+    },
+    {
+      "name": "the timezone changed",
+      "new": {
+        "version": 1,
+        "timezone": "Europe/Paris",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          },
+          "tv": {
+            "mac": "11:22:33:44:55:66"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "weekdays"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          },
+          {
+            "name": "night",
+            "mode": "block_all",
+            "days": [
+              "everyday"
+            ],
+            "start": "23:00",
+            "end": "06:00"
+          },
+          {
+            "name": "evening",
+            "mode": "soft",
+            "days": [
+              "everyday"
+            ],
+            "start": "19:00",
+            "end": "23:00"
+          }
+        ],
+        "blocked_domains": [
+          "reddit.com",
+          "x.com"
+        ],
+        "exempt_destinations": [
+          "192.168.1.0/24"
+        ],
+        "lock": {
+          "unlock_delay_minutes": 15,
+          "confirm_window_minutes": 5,
+          "unlock_duration_minutes": 30,
+          "emergency_allowance": 3
+        }
+      },
+      "mentions": [
+        "timezone changes from Europe/London to Europe/Paris"
+      ],
+      "stricter": false
+    },
+    {
+      "name": "a client removed",
+      "new": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "weekdays"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          },
+          {
+            "name": "night",
+            "mode": "block_all",
+            "days": [
+              "everyday"
+            ],
+            "start": "23:00",
+            "end": "06:00"
+          },
+          {
+            "name": "evening",
+            "mode": "soft",
+            "days": [
+              "everyday"
+            ],
+            "start": "19:00",
+            "end": "23:00"
+          }
+        ],
+        "blocked_domains": [
+          "reddit.com",
+          "x.com"
+        ],
+        "exempt_destinations": [
+          "192.168.1.0/24"
+        ],
+        "lock": {
+          "unlock_delay_minutes": 15,
+          "confirm_window_minutes": 5,
+          "unlock_duration_minutes": 30,
+          "emergency_allowance": 3
+        }
+      },
+      "mentions": [
+        "client tv is removed"
+      ],
+      "stricter": false
+    },
+    {
+      "name": "a client's mac changed",
+      "new": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          },
+          "tv": {
+            "mac": "11:22:33:44:55:77"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "weekdays"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          },
+          {
+            "name": "night",
+            "mode": "block_all",
+            "days": [
+              "everyday"
+            ],
+            "start": "23:00",
+            "end": "06:00"
+          },
+          {
+            "name": "evening",
+            "mode": "soft",
+            "days": [
+              "everyday"
+            ],
+            "start": "19:00",
+            "end": "23:00"
+          }
+        ],
+        "blocked_domains": [
+          "reddit.com",
+          "x.com"
+        ],
+        "exempt_destinations": [
+          "192.168.1.0/24"
+        ],
+        "lock": {
+          "unlock_delay_minutes": 15,
+          "confirm_window_minutes": 5,
+          "unlock_duration_minutes": 30,
+          "emergency_allowance": 3
+        }
+      },
+      "mentions": [
+        "client tv is matched differently"
+      ],
+      "stricter": false
+    },
+    {
+      "name": "an exemption added",
+      "new": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          },
+          "tv": {
+            "mac": "11:22:33:44:55:66"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "weekdays"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          },
+          {
+            "name": "night",
+            "mode": "block_all",
+            "days": [
+              "everyday"
+            ],
+            "start": "23:00",
+            "end": "06:00"
+          },
+          {
+            "name": "evening",
+            "mode": "soft",
+            "days": [
+              "everyday"
+            ],
+            "start": "19:00",
+            "end": "23:00"
+          }
+        ],
+        "blocked_domains": [
+          "reddit.com",
+          "x.com"
+        ],
+        "exempt_destinations": [
+          "192.168.1.0/24",
+          "10.0.0.5"
+        ],
+        "lock": {
+          "unlock_delay_minutes": 15,
+          "confirm_window_minutes": 5,
+          "unlock_duration_minutes": 30,
+          "emergency_allowance": 3
+        }
+      },
+      "mentions": [
+        "exempts 10.0.0.5, which the old policy did not"
+      ],
+      "stricter": false
+    },
+    {
+      "name": "an exemption widened",
+      "new": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          },
+          "tv": {
+            "mac": "11:22:33:44:55:66"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "weekdays"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          },
+          {
+            "name": "night",
+            "mode": "block_all",
+            "days": [
+              "everyday"
+            ],
+            "start": "23:00",
+            "end": "06:00"
+          },
+          {
+            "name": "evening",
+            "mode": "soft",
+            "days": [
+              "everyday"
+            ],
+            "start": "19:00",
+            "end": "23:00"
+          }
+        ],
+        "blocked_domains": [
+          "reddit.com",
+          "x.com"
+        ],
+        "exempt_destinations": [
+          "192.168.0.0/16"
+        ],
+        "lock": {
+          "unlock_delay_minutes": 15,
+          "confirm_window_minutes": 5,
+          "unlock_duration_minutes": 30,
+          "emergency_allowance": 3
+        }
+      },
+      "mentions": [
+        "exempts 192.168.0.0/16, which the old policy did not"
+      ],
+      "stricter": false
+    },
+    {
+      "name": "a domain dropped",
+      "new": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          },
+          "tv": {
+            "mac": "11:22:33:44:55:66"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "weekdays"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          },
+          {
+            "name": "night",
+            "mode": "block_all",
+            "days": [
+              "everyday"
+            ],
+            "start": "23:00",
+            "end": "06:00"
+          },
+          {
+            "name": "evening",
+            "mode": "soft",
+            "days": [
+              "everyday"
+            ],
+            "start": "19:00",
+            "end": "23:00"
+          }
+        ],
+        "blocked_domains": [
+          "reddit.com"
+        ],
+        "exempt_destinations": [
+          "192.168.1.0/24"
+        ],
+        "lock": {
+          "unlock_delay_minutes": 15,
+          "confirm_window_minutes": 5,
+          "unlock_duration_minutes": 30,
+          "emergency_allowance": 3
+        }
+      },
+      "mentions": [
+        "blocked domain x.com is dropped"
+      ],
+      "stricter": false
+    },
+    {
+      "name": "a shorter delay",
+      "new": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          },
+          "tv": {
+            "mac": "11:22:33:44:55:66"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "weekdays"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          },
+          {
+            "name": "night",
+            "mode": "block_all",
+            "days": [
+              "everyday"
+            ],
+            "start": "23:00",
+            "end": "06:00"
+          },
+          {
+            "name": "evening",
+            "mode": "soft",
+            "days": [
+              "everyday"
+            ],
+            "start": "19:00",
+            "end": "23:00"
+          }
+        ],
+        "blocked_domains": [
+          "reddit.com",
+          "x.com"
+        ],
+        "exempt_destinations": [
+          "192.168.1.0/24"
+        ],
+        "lock": {
+          "unlock_delay_minutes": 0,
+          "confirm_window_minutes": 5,
+          "unlock_duration_minutes": 30,
+          "emergency_allowance": 3
+        }
+      },
+      "mentions": [
+        "unlock_delay_minutes falls from 15 to 0"
+      ],
+      "stricter": false
+    },
+    {
+      "name": "a longer confirm window",
+      "new": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          },
+          "tv": {
+            "mac": "11:22:33:44:55:66"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "weekdays"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          },
+          {
+            "name": "night",
+            "mode": "block_all",
+            "days": [
+              "everyday"
+            ],
+            "start": "23:00",
+            "end": "06:00"
+          },
+          {
+            "name": "evening",
+            "mode": "soft",
+            "days": [
+              "everyday"
+            ],
+            "start": "19:00",
+            "end": "23:00"
+          }
+        ],
+        "blocked_domains": [
+          "reddit.com",
+          "x.com"
+        ],
+        "exempt_destinations": [
+          "192.168.1.0/24"
+        ],
+        "lock": {
+          "unlock_delay_minutes": 15,
+          "confirm_window_minutes": 60,
+          "unlock_duration_minutes": 30,
+          "emergency_allowance": 3
+        }
+      },
+      "mentions": [
+        "confirm_window_minutes rises from 5 to 60"
+      ],
+      "stricter": false
+    },
+    {
+      "name": "a longer unlock",
+      "new": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          },
+          "tv": {
+            "mac": "11:22:33:44:55:66"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "weekdays"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          },
+          {
+            "name": "night",
+            "mode": "block_all",
+            "days": [
+              "everyday"
+            ],
+            "start": "23:00",
+            "end": "06:00"
+          },
+          {
+            "name": "evening",
+            "mode": "soft",
+            "days": [
+              "everyday"
+            ],
+            "start": "19:00",
+            "end": "23:00"
+          }
+        ],
+        "blocked_domains": [
+          "reddit.com",
+          "x.com"
+        ],
+        "exempt_destinations": [
+          "192.168.1.0/24"
+        ],
+        "lock": {
+          "unlock_delay_minutes": 15,
+          "confirm_window_minutes": 5,
+          "unlock_duration_minutes": 600,
+          "emergency_allowance": 3
+        }
+      },
+      "mentions": [
+        "unlock_duration_minutes rises from 30 to 600"
+      ],
+      "stricter": false
+    },
+    {
+      "name": "more emergencies",
+      "new": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          },
+          "tv": {
+            "mac": "11:22:33:44:55:66"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "weekdays"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          },
+          {
+            "name": "night",
+            "mode": "block_all",
+            "days": [
+              "everyday"
+            ],
+            "start": "23:00",
+            "end": "06:00"
+          },
+          {
+            "name": "evening",
+            "mode": "soft",
+            "days": [
+              "everyday"
+            ],
+            "start": "19:00",
+            "end": "23:00"
+          }
+        ],
+        "blocked_domains": [
+          "reddit.com",
+          "x.com"
+        ],
+        "exempt_destinations": [
+          "192.168.1.0/24"
+        ],
+        "lock": {
+          "unlock_delay_minutes": 15,
+          "confirm_window_minutes": 5,
+          "unlock_duration_minutes": 30,
+          "emergency_allowance": 99
+        }
+      },
+      "mentions": [
+        "emergency_allowance rises from 3 to 99"
+      ],
+      "stricter": false
+    },
+    {
+      "name": "lock settings left out, so defaults (a cheaper unlock here)",
+      "new": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          },
+          "tv": {
+            "mac": "11:22:33:44:55:66"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "weekdays"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          },
+          {
+            "name": "night",
+            "mode": "block_all",
+            "days": [
+              "everyday"
+            ],
+            "start": "23:00",
+            "end": "06:00"
+          },
+          {
+            "name": "evening",
+            "mode": "soft",
+            "days": [
+              "everyday"
+            ],
+            "start": "19:00",
+            "end": "23:00"
+          }
+        ],
+        "blocked_domains": [
+          "reddit.com",
+          "x.com"
+        ],
+        "exempt_destinations": [
+          "192.168.1.0/24"
+        ]
+      },
+      "mentions": [
+        "emergency_allowance rises from 3 to 5"
+      ],
+      "stricter": false
+    }
+  ]
+}

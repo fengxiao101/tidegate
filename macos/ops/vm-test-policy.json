@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "timezone": "UTC",
+  "clients": {
+    "laptop": {"label": "Test VM", "mac": "02:00:00:00:00:01"}
+  },
+  "windows": [
+    {"name": "always, for the VM test", "mode": "block_all", "days": ["everyday"],
+     "start": "00:00", "end": "24:00"}
+  ],
+  "lock": {
+    "unlock_delay_minutes": 2,
+    "confirm_window_minutes": 5,
+    "unlock_duration_minutes": 3,
+    "emergency_allowance": 2
+  }
+}

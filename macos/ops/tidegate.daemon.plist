@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  LaunchDaemon for Layer 1. A template: ops/install.sh fills in every
+  __PLACEHOLDER__ from `tidegatectl paths`, so the paths are not written
+  down twice.
+
+  A plain LaunchDaemon rather than SMAppService: this has to run as root
+  before and independently of any login, and SMAppService registration is
+  owned by an app the user can simply remove.
+
+  KeepAlive: a crash must not end enforcement. It also means `launchctl
+  bootout` is the way to stop it — which is a bypass, and an accepted one
+  (anyone with root here has simpler options).
+
+  BYPASS: on macOS 13+ this daemon also appears in System Settings > General >
+  Login Items & Extensions. Turning it off there stops launchd running it
+  ("BTM policy"), and a reboot then leaves pf disabled with nothing to enable
+  it. No password may be required. Layer 1 cannot close this; the box
+  box is what does.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>__LABEL__</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>__BINARY__</string>
+        <string>run</string>
+        <string>--policy</string>
+        <string>__POLICY__</string>
+        <string>--client</string>
+        <string>__CLIENT__</string>
+        <!-- Explicit: `run` refuses to start without --commit or --dry-run,
+             so this file can never be ambiguous about whether it enforces. -->
+        <string>--commit</string>
+        <string>--interval</string>
+        <string>30</string>
+    </array>
+
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+
+    <!-- Both to one file, in order, so a failure and what preceded it are
+         readable together. -->
+    <key>StandardOutPath</key>
+    <string>__LOG__</string>
+    <key>StandardErrorPath</key>
+    <string>__LOG__</string>
+
+    <key>ProcessType</key>
+    <string>Background</string>
+</dict>
+</plist>

@@ -1,0 +1,45 @@
+// Fixtures — locating shared/conformance from inside the test bundle.
+//
+// The files are NOT copied into the package as resources, on purpose: a copy
+// would drift from the one the Python layer reads, and a stale copy that
+// passes is exactly the failure this whole mechanism exists to prevent.
+// `#filePath` points at the real file in the repo.
+
+import Foundation
+import XCTest
+
+enum Fixtures {
+    /// .../macos/Tests/TidegateCoreTests/Fixtures.swift -> repo root
+    static let directory: URL = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()   // TidegateCoreTests
+        .deletingLastPathComponent()   // Tests
+        .deletingLastPathComponent()   // macos
+        .deletingLastPathComponent()   // repo root
+        .appendingPathComponent("shared/conformance")
+
+    static func load(_ name: String) throws -> [String: Any] {
+        let url = directory.appendingPathComponent(name)
+        let data = try Data(contentsOf: url)
+        guard let document = try JSONSerialization.jsonObject(with: data)
+                as? [String: Any]
+        else {
+            throw XCTSkip("\(name) is not a JSON object")
+        }
+        return document
+    }
+
+    /// The fixture `at` fields are instants, written as ISO-8601 with an
+    /// explicit offset so the file has no hidden dependence on a local zone.
+    static func instant(_ text: String) throws -> Date {
+        let formatter = ISO8601DateFormatter()
+        guard let date = formatter.date(from: text) else {
+            throw PolicyFixtureError("cannot parse instant '\(text)'")
+        }
+        return date
+    }
+}
+
+struct PolicyFixtureError: Error, CustomStringConvertible {
+    let description: String
+    init(_ description: String) { self.description = description }
+}

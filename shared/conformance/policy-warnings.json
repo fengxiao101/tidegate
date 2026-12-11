@@ -1,0 +1,253 @@
+{
+  "_about": "Policies that validate but probably are not what was meant. Each layer's parser must produce a warning containing every 'mentions' string, and none at all for 'warns_about': []. Run by box/tests/test_conformance.py and the Mac's PolicyWarningConformanceTests.",
+  "cases": [
+    {
+      "name": "a clean policy",
+      "policy": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "mon"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          }
+        ]
+      },
+      "warns_about": []
+    },
+    {
+      "name": "no timezone",
+      "policy": {
+        "version": 1,
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "mon"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          }
+        ]
+      },
+      "warns_about": [
+        "no timezone given"
+      ]
+    },
+    {
+      "name": "a client matched by IPv4 only",
+      "policy": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          },
+          "tv": {
+            "ip": "192.168.8.20"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "mon"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          }
+        ]
+      },
+      "warns_about": [
+        "tv has no mac",
+        "IPv6"
+      ]
+    },
+    {
+      "name": "a soft window with nothing to block",
+      "policy": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [
+          {
+            "name": "evening",
+            "mode": "soft",
+            "days": [
+              "mon"
+            ],
+            "start": "18:00",
+            "end": "22:00"
+          }
+        ]
+      },
+      "warns_about": [
+        "'evening' is soft",
+        "blocks nothing"
+      ]
+    },
+    {
+      "name": "a soft window with domains is fine",
+      "policy": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [
+          {
+            "name": "evening",
+            "mode": "soft",
+            "days": [
+              "mon"
+            ],
+            "start": "18:00",
+            "end": "22:00"
+          }
+        ],
+        "blocked_domains": [
+          "example.com"
+        ]
+      },
+      "warns_about": []
+    },
+    {
+      "name": "no unlock delay",
+      "policy": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "mon"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          }
+        ],
+        "lock": {
+          "unlock_delay_minutes": 0
+        }
+      },
+      "warns_about": [
+        "no commitment layer"
+      ]
+    },
+    {
+      "name": "clients [\"*\"] means everyone, on both",
+      "policy": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "mon"
+            ],
+            "start": "09:00",
+            "end": "17:00",
+            "clients": [
+              "*"
+            ]
+          }
+        ]
+      },
+      "warns_about": []
+    },
+    {
+      "name": "a range exemption: a way to relay the internet",
+      "policy": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "mon"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          }
+        ],
+        "exempt_destinations": [
+          "192.168.1.20",
+          "192.168.1.0/24"
+        ]
+      },
+      "warns_about": [
+        "exempt_destinations[1] is a range",
+        "relay"
+      ]
+    },
+    {
+      "name": "a single address written with /32 or /128 is not a range",
+      "policy": {
+        "version": 1,
+        "timezone": "Europe/London",
+        "clients": {
+          "laptop": {
+            "mac": "aa:bb:cc:dd:ee:ff"
+          }
+        },
+        "windows": [
+          {
+            "name": "work",
+            "mode": "block_all",
+            "days": [
+              "mon"
+            ],
+            "start": "09:00",
+            "end": "17:00"
+          }
+        ],
+        "exempt_destinations": [
+          "10.0.0.5/32",
+          "fd00::1/128"
+        ]
+      },
+      "warns_about": []
+    }
+  ]
+}

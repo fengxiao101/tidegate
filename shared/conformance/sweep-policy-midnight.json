@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "timezone": "America/New_York",
+  "clients": {
+    "laptop": {"label": "MacBook", "mac": "11:22:33:44:55:66"},
+    "phone": {"label": "iPhone", "mac": "aa:bb:cc:dd:ee:ff"}
+  },
+  "windows": [
+    {"name": "friday night", "mode": "block_all", "days": ["fri"],
+     "start": "18:00", "end": "24:00"},
+    {"name": "saturday morning", "mode": "soft", "days": ["sat"],
+     "start": "00:00", "end": "09:00"},
+    {"name": "sunday, all of it", "mode": "block_all", "days": ["sun"],
+     "start": "00:00", "end": "24:00", "clients": ["phone"]}
+  ]
+}

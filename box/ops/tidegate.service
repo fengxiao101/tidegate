@@ -1,0 +1,38 @@
+# systemd unit, for a Raspberry Pi running Raspberry Pi OS or Debian.
+# On OpenWrt use ops/tidegate.init instead.
+#
+# Installed by ops/install.sh, which also puts the package where this unit
+# expects it and adds the `tidegate` command. Not by hand.
+#
+# Boot persistence matters: nftables rules do not survive a reboot, so without
+# this an overnight power blip silently ends enforcement until you notice.
+
+[Unit]
+Description=Tidegate internet blocker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Needs root to load nftables rules. The status page binds a high port, so
+# that part needs no privilege.
+User=root
+# The package's location, named: -P (never import from the working
+# directory) means WorkingDirectory no longer finds it, and an explicit path
+# is what the OpenWrt init script and the `tidegate` command use too.
+Environment=PYTHONPATH=/opt/tidegate
+WorkingDirectory=/
+ExecStart=/usr/bin/python3 -P -m tidegate --policy /etc/tidegate/policy.json run --serve
+Restart=always
+RestartSec=5
+
+# Deliberately NOT stopping enforcement on exit. Rules stay loaded if the
+# service dies, because dropping the block when the daemon stops would be
+# exactly the silent unblock this project is built to avoid.
+#
+# Recovery, in this order: `systemctl disable --now tidegate`, then
+# `nft delete table inet tidegate`. The other order does nothing — while
+# this service runs it puts a deleted table back within one tick.
+
+[Install]
+WantedBy=multi-user.target

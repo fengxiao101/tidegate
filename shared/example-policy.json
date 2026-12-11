@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "timezone": "America/New_York",
+  "clients": {
+    "laptop": {
+      "label": "MacBook",
+      "mac": "11:22:33:44:55:66"
+    },
+    "phone": {
+      "label": "iPhone",
+      "mac": "aa:bb:cc:dd:ee:ff",
+      "ip": "192.168.1.120"
+    }
+  },
+  "windows": [
+    {
+      "name": "deep work",
+      "mode": "block_all",
+      "days": [
+        "weekdays"
+      ],
+      "start": "09:00",
+      "end": "12:00",
+      "clients": [
+        "laptop"
+      ]
+    },
+    {
+      "name": "sleep",
+      "mode": "block_all",
+      "days": [
+        "everyday"
+      ],
+      "start": "23:00",
+      "end": "06:30"
+    },
+    {
+      "name": "evening wind-down",
+      "mode": "soft",
+      "days": [
+        "everyday"
+      ],
+      "start": "21:00",
+      "end": "23:00"
+    }
+  ],
+  "blocked_domains": [
+    "news.ycombinator.com",
+    "reddit.com",
+    "x.com"
+  ],
+  "exempt_destinations": [
+    "192.168.1.20"
+  ],
+  "lock": {
+    "unlock_delay_minutes": 15,
+    "confirm_window_minutes": 5,
+    "unlock_duration_minutes": 30,
+    "emergency_allowance": 5
+  }
+}

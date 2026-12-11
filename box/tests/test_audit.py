@@ -1,0 +1,119 @@
+# Audit log tests.
+#
+# The log exists so that resetting the lock store is detectable, so the
+# property that matters is that it only ever grows, and that a damaged line
+# can't hide the history around it.
+
+import logging
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from tidegate import audit
+
+T0 = datetime(2026, 12, 7, 9, 0, tzinfo=timezone.utc)
+
+
+class Recording(unittest.TestCase):
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.path = Path(self._dir.name) / "audit.jsonl"
+        self.log = audit.AuditLog(self.path)
+
+    def tearDown(self):
+        self._dir.cleanup()
+
+    def test_records_and_reads_back(self):
+        self.log.record(audit.EMERGENCY_USED, T0, used_total=1)
+        events = self.log.events()
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].kind, audit.EMERGENCY_USED)
+        self.assertEqual(events[0].detail["used_total"], 1)
+
+    def test_appends_rather_than_replacing(self):
+        for index in range(3):
+            self.log.record(audit.EMERGENCY_USED, T0 + timedelta(hours=index))
+        self.assertEqual(self.log.count(audit.EMERGENCY_USED), 3)
+
+    def test_counts_only_the_requested_kind(self):
+        self.log.record(audit.EMERGENCY_USED, T0)
+        self.log.record(audit.UNLOCK_REQUESTED, T0)
+        self.assertEqual(self.log.count(audit.EMERGENCY_USED), 1)
+
+    def test_missing_file_is_empty_not_an_error(self):
+        self.assertEqual(audit.AuditLog(self.path / "nope").events(), [])
+
+    def test_one_corrupt_line_does_not_hide_the_others(self):
+        # A truncated final write is the realistic case, and it must not cost
+        # us the record of everything before it.
+        self.log.record(audit.EMERGENCY_USED, T0)
+        with self.path.open("a") as handle:
+            handle.write("{ truncated\n")
+        self.log.record(audit.EMERGENCY_USED, T0 + timedelta(hours=1))
+        with self.assertLogs("tidegate.audit", level="WARNING"):
+            self.assertEqual(self.log.count(audit.EMERGENCY_USED), 2)
+
+    def test_a_write_failure_never_raises(self):
+        # The caller is usually mid-apply; losing a log line must not stop
+        # enforcement.
+        blocked = audit.AuditLog(Path("/proc/nonexistent/audit.jsonl"))
+        with self.assertLogs("tidegate.audit", level="WARNING"):
+            blocked.record(audit.EMERGENCY_USED, T0)
+
+    def test_dry_run_writes_nothing(self):
+        audit.AuditLog(self.path, dry_run=True).record(audit.EMERGENCY_USED, T0)
+        self.assertFalse(self.path.exists())
+
+    def test_sets_are_serialised_not_rejected(self):
+        # scope arrives as a sorted list from Lock, but `default=str` is the
+        # backstop for anything else non-JSON that slips in.
+        self.log.record(audit.UNLOCK_REQUESTED, T0, scope=["laptop"])
+        self.assertEqual(self.log.events()[0].detail["scope"], ["laptop"])
+
+
+class LockWritesToTheLedger(unittest.TestCase):
+    """The integration that matters: spending an emergency must leave a trace
+    outside the file that holds the count."""
+
+    def setUp(self):
+        from tidegate.lock import Instant, Lock, LockStore
+        from tidegate.policy import LockSettings
+
+        self._dir = tempfile.TemporaryDirectory()
+        root = Path(self._dir.name)
+        self.log = audit.AuditLog(root / "audit.jsonl")
+        self.lock = Lock(
+            LockSettings(unlock_delay_minutes=15, emergency_allowance=2),
+            LockStore(root / "lock.json"),
+            self.log,
+        )
+        self.store_path = root / "lock.json"
+        self.instant = Instant.at(T0, 1000.0)
+        logging.getLogger("tidegate.lock").setLevel(logging.CRITICAL)
+
+    def tearDown(self):
+        self._dir.cleanup()
+        logging.getLogger("tidegate.lock").setLevel(logging.NOTSET)
+
+    def test_emergency_is_recorded(self):
+        self.lock.emergency(self.instant)
+        self.assertEqual(self.log.count(audit.EMERGENCY_USED), 1)
+
+    def test_request_and_cancel_are_recorded(self):
+        self.lock.request(self.instant)
+        self.lock.cancel(self.instant)
+        self.assertEqual(self.log.count(audit.UNLOCK_REQUESTED), 1)
+        self.assertEqual(self.log.count(audit.UNLOCK_CANCELLED), 1)
+
+    def test_ledger_outlives_the_lock_store(self):
+        # The whole point: deleting the store refills the allowance, and the
+        # log is what makes that visible.
+        self.lock.emergency(self.instant)
+        self.store_path.unlink()
+        self.assertEqual(self.lock.store.load().emergencies_used, 0)
+        self.assertEqual(self.log.count(audit.EMERGENCY_USED), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The watchdog: enforces if the main daemon is not running.
+     Installed by ops/install.sh, which substitutes the __PLACEHOLDERS__.
+
+     Why a second job at all: a system LaunchDaemon can be switched off in
+     System Settings > Login Items & Extensions, and macOS boots with pf
+     disabled, so one switch plus a reboot would be an unblock. Two jobs make
+     it two switches, and if only the daemon is off the block returns within
+     one interval.
+
+     RunAtLoad and StartInterval rather than KeepAlive: this is a short check
+     that exits, not a resident process. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>__WATCHDOG_LABEL__</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>__BINARY__</string>
+        <string>watchdog</string>
+        <string>--commit</string>
+        <string>--policy</string>
+        <string>__POLICY__</string>
+        <string>--client</string>
+        <string>__CLIENT__</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <!-- 300 s: five minutes is the longest gap worth leaving unenforced, and
+         short enough that a reboot-to-unblock is not worth the wait. Costs one
+         launchctl call and one pfctl load per run. -->
+    <key>StartInterval</key>
+    <integer>300</integer>
+    <key>StandardOutPath</key>
+    <string>__LOG__</string>
+    <key>StandardErrorPath</key>
+    <string>__LOG__</string>
+</dict>
+</plist>

@@ -1,0 +1,54 @@
+#!/bin/sh /etc/rc.common
+# OpenWrt procd init script. Use this on a GL.iNet box (OpenWrt has no
+# systemd). ops/install.sh puts it at /etc/init.d/tidegate and enables it.
+#
+# Boot persistence matters: nftables rules do not survive a reboot, so without
+# this an overnight power blip silently ends enforcement until you notice.
+#
+# WATCH OUT — two OpenWrt facts this file exists to handle (docs/01 §8):
+#   /var is a symlink to /tmp, which is RAM. The ledger that floors the
+#     emergency count must not live there, or every reboot refills the
+#     allowance — which is why its default is /etc/tidegate (audit.py), and
+#     why nothing here overrides it. The lock state may stay in RAM: the
+#     ledger restores the count, and a reboot ends a grant anyway.
+#   dnsmasq runs in a procd jail that only sees its own conf-dir, so the soft
+#     mode blocklist has to be written there, and that directory's name comes
+#     from UCI. Worked out here, at start, because this script has `uci`.
+
+START=95
+USE_PROCD=1
+
+PROG=/usr/bin/python3
+TIDEGATE_DIR=/opt/tidegate
+POLICY=/etc/tidegate/policy.json
+
+# The first dnsmasq instance's conf-dir: its UCI `confdir` if set (minus any
+# ",*.conf" filter suffix), otherwise the init script's default,
+# /tmp/dnsmasq.<section>.d. `uci -X` because plain `show` hides an anonymous
+# section's real name behind @dnsmasq[0].
+dnsmasq_confdir() {
+    local section dir
+    section=$(uci -q -X show dhcp | sed -n 's/^dhcp\.\([^.=]*\)=dnsmasq$/\1/p' | head -n 1)
+    [ -n "$section" ] || return 1
+    dir=$(uci -q get "dhcp.$section.confdir")
+    dir=${dir%%,*}
+    echo "${dir:-/tmp/dnsmasq.$section.d}"
+}
+
+start_service() {
+    local confdir
+    # No dnsmasq configured: soft mode has nothing to feed, and the daemon's
+    # reload attempt reports that loudly rather than this script guessing.
+    confdir=$(dnsmasq_confdir) || confdir=/tmp/dnsmasq.d
+
+    procd_open_instance
+    # -P: never import from the working directory (install.sh explains).
+    procd_set_param command "$PROG" -P -m tidegate --policy "$POLICY" \
+        --dns-blocklist "$confdir/tidegate-blocklist.conf" \
+        run --serve
+    procd_set_param env PYTHONPATH="$TIDEGATE_DIR"
+    procd_set_param respawn
+    procd_set_param stdout 1
+    procd_set_param stderr 1
+    procd_close_instance
+}

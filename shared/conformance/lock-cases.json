@@ -1,0 +1,509 @@
+{
+  "version": 1,
+  "note": "Hand-written spec for the commitment layer. See README.md. Every step supplies an explicit monotonic reading, so these test the state machine rather than either platform's clock -- the two deliberately differ about whether sleep counts (macos/Sources/TidegateCore/Lock.swift). Runners must still reconcile after each step that acts and keep the result: the reads reconcile for themselves so a raw read is never WRONG, but only a kept reconciliation PERSISTS a wait restarted by a reboot, and the cases that reboot twice depend on that being written down. A step may also carry `boot`, the kernel's identifier for the current boot; absent means \"boot-1\". A change of `boot` is a reboot even when the monotonic reading did not go backwards -- the case uptime alone cannot see.",
+  "settings": {
+    "standard": {
+      "unlock_delay_minutes": 15,
+      "confirm_window_minutes": 5,
+      "unlock_duration_minutes": 30,
+      "emergency_allowance": 2
+    },
+    "no_delay": {
+      "unlock_delay_minutes": 0,
+      "confirm_window_minutes": 5,
+      "unlock_duration_minutes": 10,
+      "emergency_allowance": 0
+    }
+  },
+  "clients": [
+    "laptop",
+    "phone"
+  ],
+  "wall_base": "2026-12-07T09:00:00Z",
+  "cases": [
+    {
+      "name": "the wait has to be served, then confirmed again",
+      "settings": "standard",
+      "steps": [
+        {
+          "at": 0,
+          "expect_phase": "idle",
+          "expect_remaining_seconds": null
+        },
+        {
+          "do": "request",
+          "monotonic": 0
+        },
+        {
+          "at": 0,
+          "expect_phase": "waiting",
+          "expect_remaining_seconds": 900
+        },
+        {
+          "at": 899,
+          "expect_phase": "waiting",
+          "expect_remaining_seconds": 1
+        },
+        {
+          "at": 900,
+          "expect_phase": "confirmable",
+          "expect_remaining_seconds": 300
+        },
+        {
+          "do": "confirm",
+          "monotonic": 900
+        },
+        {
+          "at": 900,
+          "expect_phase": "granted",
+          "expect_remaining_seconds": 1800
+        },
+        {
+          "at": 2699,
+          "expect_phase": "granted"
+        },
+        {
+          "at": 2700,
+          "expect_phase": "idle",
+          "expect_remaining_seconds": null
+        }
+      ],
+      "why": "900s wait, 300s window to act, 1800s of unlock. The grant ends by itself: an unbounded unlock is just 'off'."
+    },
+    {
+      "name": "confirming before the wait is served changes nothing",
+      "settings": "standard",
+      "steps": [
+        {
+          "do": "request",
+          "monotonic": 0
+        },
+        {
+          "do": "confirm",
+          "monotonic": 500,
+          "expect_error": "still waiting"
+        },
+        {
+          "at": 500,
+          "expect_phase": "waiting",
+          "expect_remaining_seconds": 400
+        },
+        {
+          "do": "confirm",
+          "monotonic": 900
+        },
+        {
+          "at": 900,
+          "expect_phase": "granted"
+        }
+      ],
+      "why": "A failed confirm must not consume the request, or an early tap would cost the full delay again."
+    },
+    {
+      "name": "missing the confirm window kills the request",
+      "settings": "standard",
+      "steps": [
+        {
+          "do": "request",
+          "monotonic": 0
+        },
+        {
+          "at": 1199,
+          "expect_phase": "confirmable",
+          "expect_remaining_seconds": 1
+        },
+        {
+          "at": 1200,
+          "expect_phase": "idle",
+          "expect_remaining_seconds": null
+        },
+        {
+          "do": "confirm",
+          "monotonic": 1200,
+          "expect_error": "nothing to confirm"
+        },
+        {
+          "do": "request",
+          "monotonic": 1200
+        },
+        {
+          "at": 1200,
+          "expect_phase": "waiting",
+          "expect_remaining_seconds": 900
+        }
+      ],
+      "why": "Starting over costs the full delay. That is the price of letting it lapse."
+    },
+    {
+      "name": "one request at a time",
+      "settings": "standard",
+      "steps": [
+        {
+          "do": "request",
+          "monotonic": 0
+        },
+        {
+          "do": "request",
+          "monotonic": 10,
+          "expect_error": "while waiting"
+        },
+        {
+          "at": 10,
+          "expect_phase": "waiting",
+          "expect_remaining_seconds": 890
+        },
+        {
+          "do": "confirm",
+          "monotonic": 900
+        },
+        {
+          "do": "request",
+          "monotonic": 910,
+          "expect_error": "while granted"
+        }
+      ],
+      "why": "Re-requesting must not restart or stack the wait, and asking again while unlocked is meaningless."
+    },
+    {
+      "name": "cancelling gives up the wait",
+      "settings": "standard",
+      "steps": [
+        {
+          "do": "cancel",
+          "monotonic": 0,
+          "expect_error": "no pending"
+        },
+        {
+          "do": "request",
+          "monotonic": 0
+        },
+        {
+          "do": "cancel",
+          "monotonic": 300
+        },
+        {
+          "at": 300,
+          "expect_phase": "idle"
+        },
+        {
+          "do": "request",
+          "monotonic": 300
+        },
+        {
+          "at": 300,
+          "expect_remaining_seconds": 900
+        }
+      ],
+      "why": "Cancelling is free and buys nothing: the next request still costs the full delay."
+    },
+    {
+      "name": "a reboot while waiting restarts the wait",
+      "settings": "standard",
+      "steps": [
+        {
+          "do": "request",
+          "monotonic": 1000
+        },
+        {
+          "at": 1800,
+          "expect_phase": "waiting",
+          "expect_remaining_seconds": 100
+        },
+        {
+          "at": 5,
+          "wall_seconds": 1805,
+          "expect_phase": "waiting",
+          "expect_remaining_seconds": 900
+        },
+        {
+          "do": "confirm",
+          "monotonic": 10,
+          "wall_seconds": 1810,
+          "expect_error": "still waiting"
+        }
+      ],
+      "why": "The monotonic clock going backwards is a reboot and nothing else. Rebooting to escape a wait therefore costs you the wait."
+    },
+    {
+      "name": "a reboot while unlocked ends the unlock",
+      "settings": "standard",
+      "steps": [
+        {
+          "do": "request",
+          "monotonic": 0
+        },
+        {
+          "do": "confirm",
+          "monotonic": 900
+        },
+        {
+          "at": 1000,
+          "expect_phase": "granted"
+        },
+        {
+          "at": 3,
+          "wall_seconds": 1003,
+          "expect_phase": "idle",
+          "expect_remaining_seconds": null
+        }
+      ],
+      "why": "Fails in the safe direction: a reboot cannot extend an unlock, only end it."
+    },
+    {
+      "name": "an emergency skips the wait, is counted, and runs out",
+      "settings": "standard",
+      "steps": [
+        {
+          "at": 0,
+          "expect_emergencies_used": 0
+        },
+        {
+          "do": "emergency",
+          "monotonic": 0
+        },
+        {
+          "at": 0,
+          "expect_phase": "granted",
+          "expect_remaining_seconds": 1800
+        },
+        {
+          "at": 0,
+          "expect_emergencies_used": 1,
+          "expect_emergency_grant": true
+        },
+        {
+          "at": 1800,
+          "expect_phase": "idle"
+        },
+        {
+          "do": "emergency",
+          "monotonic": 1800
+        },
+        {
+          "at": 1800,
+          "expect_emergencies_used": 2
+        },
+        {
+          "at": 3600,
+          "expect_phase": "idle"
+        },
+        {
+          "do": "emergency",
+          "monotonic": 3600,
+          "expect_error": "no emergency unlocks left"
+        },
+        {
+          "at": 3600,
+          "expect_phase": "idle",
+          "expect_emergencies_used": 2
+        }
+      ],
+      "why": "The count is a lifetime total. If it refilled, the escape hatch would quietly become the normal path."
+    },
+    {
+      "name": "an emergency clears a pending request",
+      "settings": "standard",
+      "steps": [
+        {
+          "do": "request",
+          "monotonic": 0
+        },
+        {
+          "do": "emergency",
+          "monotonic": 100
+        },
+        {
+          "at": 100,
+          "expect_phase": "granted"
+        },
+        {
+          "at": 1900,
+          "expect_phase": "idle"
+        }
+      ],
+      "why": "Otherwise the old request is still sitting there when the emergency grant expires, matured and ready to confirm \u2014 a second unlock nobody waited for."
+    },
+    {
+      "name": "a scoped unlock lifts only what it names",
+      "settings": "standard",
+      "steps": [
+        {
+          "do": "request",
+          "monotonic": 0,
+          "scope": [
+            "laptop"
+          ]
+        },
+        {
+          "do": "confirm",
+          "monotonic": 900
+        },
+        {
+          "at": 900,
+          "expect_granted_clients": [
+            "laptop"
+          ]
+        },
+        {
+          "at": 2700,
+          "expect_granted_clients": []
+        }
+      ],
+      "why": "The scope survives the wait: you get back what you asked for, not everything."
+    },
+    {
+      "name": "an unscoped unlock lifts every client",
+      "settings": "standard",
+      "steps": [
+        {
+          "do": "emergency",
+          "monotonic": 0
+        },
+        {
+          "at": 0,
+          "expect_granted_clients": [
+            "laptop",
+            "phone"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a scope naming a client the policy no longer has is dropped",
+      "settings": "standard",
+      "steps": [
+        {
+          "do": "emergency",
+          "monotonic": 0,
+          "scope": [
+            "laptop",
+            "tablet"
+          ]
+        },
+        {
+          "at": 0,
+          "expect_granted_clients": [
+            "laptop"
+          ]
+        }
+      ],
+      "why": "Callers must never be handed a client key they cannot look up."
+    },
+    {
+      "name": "a zero delay still needs a deliberate confirm",
+      "settings": "no_delay",
+      "steps": [
+        {
+          "do": "request",
+          "monotonic": 0
+        },
+        {
+          "at": 0,
+          "expect_phase": "confirmable",
+          "expect_remaining_seconds": 300
+        },
+        {
+          "do": "confirm",
+          "monotonic": 0
+        },
+        {
+          "at": 0,
+          "expect_phase": "granted",
+          "expect_remaining_seconds": 600
+        },
+        {
+          "do": "emergency",
+          "monotonic": 700,
+          "expect_error": "no emergency unlocks left"
+        }
+      ],
+      "why": "unlock_delay_minutes: 0 turns the commitment off; validate warns about it. It must still not auto-grant, and an allowance of 0 must refuse rather than go negative."
+    },
+    {
+      "name": "a reboot is noticed even when uptime is already past the old reading",
+      "settings": "standard",
+      "steps": [
+        {
+          "do": "request",
+          "monotonic": 30
+        },
+        {
+          "at": 100,
+          "expect_phase": "waiting",
+          "expect_remaining_seconds": 830
+        },
+        {
+          "at": 45,
+          "boot": "boot-2",
+          "wall_seconds": 400,
+          "expect_phase": "waiting",
+          "expect_remaining_seconds": 900
+        },
+        {
+          "at": 60,
+          "boot": "boot-2",
+          "wall_seconds": 415,
+          "expect_phase": "waiting",
+          "expect_remaining_seconds": 885
+        }
+      ],
+      "why": "Request at uptime 30s, reboot, first reading at uptime 45s. 'Did uptime go backwards?' says no -- 45 > 30 -- and used to carry 15 seconds of the old wait into the new boot. The boot identifier changed, so the wait restarts."
+    },
+    {
+      "name": "a reboot while unlocked ends the unlock, however soon uptime catches up",
+      "settings": "standard",
+      "steps": [
+        {
+          "do": "request",
+          "monotonic": 0
+        },
+        {
+          "do": "confirm",
+          "monotonic": 900
+        },
+        {
+          "at": 950,
+          "expect_phase": "granted",
+          "expect_remaining_seconds": 1750
+        },
+        {
+          "at": 960,
+          "boot": "boot-2",
+          "wall_seconds": 3000,
+          "expect_phase": "idle",
+          "expect_remaining_seconds": null
+        }
+      ],
+      "why": "Granted at uptime 900s; after a reboot the first reading is 960s. Uptime alone would see 60 seconds of grant used and keep going."
+    },
+    {
+      "name": "one emergency cannot be stretched by rebooting",
+      "settings": "standard",
+      "steps": [
+        {
+          "do": "emergency",
+          "monotonic": 30
+        },
+        {
+          "at": 40,
+          "expect_phase": "granted",
+          "expect_emergencies_used": 1
+        },
+        {
+          "at": 45,
+          "boot": "boot-2",
+          "wall_seconds": 1000,
+          "expect_phase": "idle",
+          "expect_emergencies_used": 1
+        },
+        {
+          "at": 50,
+          "boot": "boot-2",
+          "wall_seconds": 1005,
+          "expect_phase": "idle"
+        }
+      ],
+      "why": "The audit's scenario, on the box where the emergency button needs no root: spend an emergency just after boot, power-cycle, and arrange for the scheduler to start later than before. Every cycle used to keep the grant alive, so one emergency became an unlimited unlock."
+    }
+  ]
+}

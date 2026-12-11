@@ -1,0 +1,10 @@
+#!/bin/sh
+# OpenWrt NTP hotplug hook, installed as /etc/hotplug.d/ntp/30-tidegate.
+#
+# sysntpd runs the scripts in /etc/hotplug.d/ntp/ with ACTION=stratum once it
+# has a usable time source — the same signal dnsmasq uses to learn the time is
+# valid. This records that it happened since boot, for `tidegate doctor`.
+# /var/run is RAM, so the record goes away at reboot, which is the point: the
+# question is whether the clock has been checked since THIS boot.
+[ "$ACTION" = "stratum" ] || exit 0
+date -u +%Y-%m-%dT%H:%M:%SZ > /var/run/tidegate.clock-synced

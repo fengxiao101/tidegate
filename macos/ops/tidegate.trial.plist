@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The trial self-destruct, installed only by `install.sh --trial N`. It checks
+  once a minute whether the deadline has passed and, when it has, removes
+  Layer 1's enforcement and itself.
+
+  StartInterval rather than a sleeping process: a deadline compared against
+  the wall clock survives system sleep and reboots, and `sleep 1800` does
+  neither reliably.
+
+  While this is installed, `tidegatectl doctor` FAILS. That is deliberate —
+  a countdown to remove enforcement must never coexist with a clean bill of
+  health.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>__TRIAL_LABEL__</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>__TRIAL_SCRIPT__</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StartInterval</key>
+    <integer>60</integer>
+    <key>StandardOutPath</key>
+    <string>__LOG__</string>
+    <key>StandardErrorPath</key>
+    <string>__LOG__</string>
+</dict>
+</plist>

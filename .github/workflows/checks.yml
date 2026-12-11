@@ -1,0 +1,54 @@
+# Every check in check-all.sh, on GitHub's machines, for every push and pull
+# request. Two jobs because they need different hosts: the Mac layer needs
+# macOS, and the box's container proofs need Linux with Docker.
+#
+# GOTCHA: the OpenWrt test image is ARM64 (box/ops/openwrt-test.Dockerfile),
+# so the Linux job uses an ARM runner rather than emulating ARM on x86. Those
+# runners are free for public repositories only. Labels checked 2026-12-11
+# (docs/01 §13).
+#
+# Nothing here needs secrets or write access: the jobs only read the code.
+name: checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  mac-and-shared:
+    name: tests, parity and fuzz (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # Its own Python, because the runner's Homebrew Python refuses pip
+      # installs (PEP 668), and check-all runs pyflakes only if it is present.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install pyflakes
+      # Runs everything except the containers. The "VM proof refuses on
+      # hardware" check skips itself here: GitHub's macOS runners are VMs.
+      - run: ./check-all.sh
+
+  box-in-containers:
+    name: real nftables, OpenWrt and systemd installs (Linux)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # The oldest Python the box supports (Raspberry Pi OS ships 3.11);
+      # the macOS job covers a current one.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      # The image box/tests/test_nft_syntax.py looks for. Without it that test
+      # skips, and here it should run: this is the one job with Docker.
+      - run: docker build -q -f box/ops/nft-check.Dockerfile -t tidegate-nft:local box
+      - name: box tests, with generated rules checked by real nft
+        run: cd box && python3 -m unittest discover -s tests -t . -q
+      - run: box/ops/verify-in-containers.sh
+      - run: box/ops/verify-install.sh
