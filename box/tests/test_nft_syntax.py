@@ -17,6 +17,7 @@ so the skip message says exactly how to get one.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import unittest
@@ -32,9 +33,12 @@ OPS = Path(__file__).resolve().parents[1] / "ops"
 
 def _checker():
     """A callable that returns (ok, message) for a ruleset, or None."""
-    # A real nft, if we are already on Linux. No container, no caps needed
-    # beyond what the caller has.
-    if shutil.which("nft") is not None:
+    # A real nft on this machine, but only as root. GOTCHA: even `nft -c`
+    # asks the kernel for its current tables (its "cache") before checking a
+    # ruleset that deletes one, and that needs CAP_NET_ADMIN: as an ordinary
+    # user it fails with "Operation not permitted" before reading a line.
+    # GitHub's runners have nft and no root, and found this.
+    if shutil.which("nft") is not None and os.geteuid() == 0:
         def check(text: str):
             done = subprocess.run(
                 ["nft", "-c", "-f", "-"], input=text,

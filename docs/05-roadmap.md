@@ -458,7 +458,8 @@ reload on SIGHUP but match exact names only, so `reddit.com` would not cover
   router's scripts; three smaller box bugs; a client check that called a
   working stock-OpenWrt box over-blocking; and the renamed install commands.
   Repetition that could drift was collapsed (D26 lists what was left). Added
-  for GitHub: CI for macOS and ARM Linux (not yet run), SECURITY.md,
+  for GitHub: CI for macOS and ARM Linux (its first run found a test that
+  assumed root on Linux; fixed), SECURITY.md,
   CONTRIBUTING.md, .gitignore, and a docs link checker in `check-all`.
   370 Python and 208 Swift tests; 123 mutations, all caught in 16 minutes;
   both container harnesses pass on OpenWrt and Debian.

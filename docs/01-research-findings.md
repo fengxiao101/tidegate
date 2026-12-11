@@ -833,3 +833,10 @@ and changelog, read 2026-12-11:
 - **Python 3.11** is the oldest the box claims (Raspberry Pi OS ships it). No
   3.11 here: every box and tool file compiles under 3.9, and none of the
   3.12-only APIs appear, but only the CI job runs the tests on 3.11.
+- *Measured on the first runs:* the ARM runner has `nft` installed but runs
+  steps as an ordinary user, and `nft -c` needs CAP_NET_ADMIN to read the
+  kernel's tables first ("cache initialization failed: Operation not
+  permitted"). In a container with `--cap-add=NET_ADMIN` every variant
+  passed, AppArmor and seccomp profiles included, so the nft test uses a
+  host nft only as root. `actions/checkout` and `setup-python` v7 run on
+  Node 24; v4 and v5 drew a Node 20 deprecation warning.
