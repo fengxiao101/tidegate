@@ -215,11 +215,14 @@ class Enforcer:
         reason: str,
     ) -> Result:
         logger.error("could not apply rules (%s) — blocking every client", reason)
-        # Recorded before the attempt: if loading the panic ruleset also fails
-        # we raise, and an unrecorded fail-closed is the one event the ledger
-        # most needs to show.
-        self._record(audit.FAILED_CLOSED, moment, reason=reason)
         panic_text = ruleset.build_panic(self.policy)
+        # Recorded on the way in, not on every tick of the same failure: a
+        # line every 30 seconds is flash wear on a router and buries the
+        # events that matter. And before the attempt: if loading the panic
+        # ruleset also fails we raise, and an unrecorded fail-closed is the
+        # one event the ledger most needs to show.
+        if self._applied_text != panic_text:
+            self._record(audit.FAILED_CLOSED, moment, reason=reason)
         try:
             # Deliberately not syntax-checked first: if we are already in the
             # failure path, loading the strictest ruleset we have matters more

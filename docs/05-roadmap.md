@@ -84,8 +84,9 @@ on each layer". The next real risk is on hardware nobody has run this on.
 - Nothing is "proven" in a table until a command produced the evidence, and
   every new test is mutated once to show it can fail.
 - Every push runs `check-all.sh` on GitHub's macOS runner, and the box tests
-  and both container proofs on its ARM Linux runner
-  (`.github/workflows/checks.yml`). The mutation suite is run by hand.
+  (Python 3.11 and 3.13) and both container proofs on its ARM Linux runner
+  (`.github/workflows/checks.yml`). The mutation suite runs there weekly,
+  each layer where all of its tests can run, and by hand after big changes.
 
 ## Decisions
 
@@ -105,6 +106,10 @@ diff the logs); merging the Mac's two pf.conf readers (they disagree on
 neither); the Mac never recording `failed_closed` (the box does: a gap to
 decide on); an enum for `unlock`'s actions (untested CLI code); test-helper
 consolidation. Each is cheap to pick up; none is a safety risk now.
+*Since done (checkpoint 12):* the Mac records `failed_closed`, and both
+layers now record it once per failure rather than on every tick (on the box,
+a line every 30 seconds was flash wear); the CLI is tested through its
+binary.
 
 **D25 — 2026-12-11. Renamed Gatekeeper to Tidegate, before anyone
 installed it.** "Gatekeeper" is the name of macOS's own app-security feature,
@@ -475,3 +480,13 @@ reload on SIGHUP but match exact names only, so `reddit.com` would not cover
   now uses a host nft only as root. Both jobs now pass: 370 box tests on
   Python 3.11 with the nft tests really running, and both container proofs.
   README gained "How it works", with the unlock as a diagram.
+- **2026-12-11, checkpoint 12 (evening).** Private vulnerability reporting
+  switched on, so SECURITY.md is true. The Mac command-line tool is now
+  tested through its binary (10 cases: refusals, read-only commands, the
+  unlock flow in a test setup); one of its mutants made `run` start the real
+  daemon loop, so the test helper now stops a command that does not exit —
+  and the leftover process it found was there because Process gives each
+  child its own process group. The Mac records `failed_closed`; both layers
+  record it once per failure, not every tick. CI gained a Python 3.13 job and
+  a weekly mutation run, split so each layer's mutants run where all of its
+  tests can. 371 Python and 221 Swift tests; 129 mutations.

@@ -10,7 +10,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from tidegate import audit, lock as L
+from tidegate import audit, lock as L, ruleset
 from tidegate.enforcer import Enforcer
 from tidegate.lock import Instant, Lock, LockStore
 from tidegate.errors import EnforcementError
@@ -452,6 +452,23 @@ class LedgerRecords(unittest.TestCase):
         entry = self.log.last(audit.FAILED_CLOSED)
         self.assertIsNotNone(entry)
         self.assertIn("reason", entry.detail)
+
+    def test_a_lasting_failure_is_recorded_once(self):
+        # Every tick fails the same way and the panic rules load each time:
+        # one record for the failure, not one per tick.
+        panic = ruleset.build_panic(POLICY)
+
+        class OnlyThePanicRulesLoad(FakeNft):
+            def apply(self, text):
+                if text != panic:
+                    raise EnforcementError("simulated nft failure")
+                super().apply(text)
+
+        enforcer = Enforcer(POLICY, nft=OnlyThePanicRulesLoad(), log=self.log)
+        for _ in range(3):
+            self.assertFalse(enforcer.apply(now=MONDAY_10AM).ok)
+        failures = [e for e in self.log.events() if e.kind == audit.FAILED_CLOSED]
+        self.assertEqual(len(failures), 1)
 
     def test_no_ledger_configured_still_enforces(self):
         # The record is valuable, but losing it must never change what the

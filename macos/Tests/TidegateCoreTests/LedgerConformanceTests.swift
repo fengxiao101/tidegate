@@ -7,9 +7,7 @@ import XCTest
 
 final class LedgerConformanceTests: XCTestCase {
     func testEveryCase() throws {
-        let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("shared/conformance/ledger-cases.json")
+        let fixtures = Fixtures.directory.appendingPathComponent("ledger-cases.json")
         let spec = try XCTUnwrap(
             try JSONSerialization.jsonObject(with: Data(contentsOf: fixtures)) as? [String: Any])
         let kind = try XCTUnwrap(spec["kind"] as? String)

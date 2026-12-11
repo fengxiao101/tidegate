@@ -245,11 +245,15 @@ public struct MacAgent {
         // ruleset goes in instead, and the result says so.
         var loaded = text
         var panickedWith: String?
+        // Asked before the attempt: persistThenLoad writes the intended rules
+        // down before the load that fails.
+        let wasFailedClosed = MacAgent.isFailedClosed(pfctl)
         do {
             try pfctl.persistThenLoad(text)
         } catch {
             panickedWith = "\(error)"
             loaded = PfRuleset.buildPanic()
+            MacAgent.recordFailingClosed(ledger: ledger, reason: "\(error)", wasAlready: wasFailedClosed)
             do {
                 try pfctl.persistThenLoad(loaded)
             } catch let second {
@@ -370,8 +374,10 @@ public struct MacAgent {
     /// crash-looping under KeepAlive with nothing blocked and everything still
     /// looking installed — a quieter unblock than flushing the rules.
     @discardableResult
-    public static func failClosed(pfctl: PfLoader) throws -> String {
+    public static func failClosed(pfctl: PfLoader, ledger: Ledger? = nil, reason: String) throws
+        -> String {
         let panic = PfRuleset.buildPanic()
+        recordFailingClosed(ledger: ledger, reason: reason, wasAlready: isFailedClosed(pfctl))
         // Attempted, not required: if pf cannot be enabled there is nothing to
         // fall back to, and the caller reports that through its own checks.
         // Loading the rules is still worth doing — they bite the moment pf
@@ -379,6 +385,21 @@ public struct MacAgent {
         _ = try? pfctl.enableIfNeeded()
         try pfctl.persistThenLoad(panic)
         return panic
+    }
+
+    /// Is the panic ruleset the one written down? Read from the file, so it
+    /// holds across processes: the watchdog is a new one every five minutes.
+    static func isFailedClosed(_ pfctl: PfLoader) -> Bool {
+        pfctl.persistedRuleset() == PfRuleset.buildPanic()
+    }
+
+    /// Into the ledger on the way in, not on every tick of the same failure:
+    /// the daemon ticks every 30 seconds, and a line per tick would bury the
+    /// events that matter. Called before the panic load, so a load that fails
+    /// too still leaves the record. Same rule as the box.
+    static func recordFailingClosed(ledger: Ledger?, reason: String, wasAlready: Bool) {
+        guard !wasAlready else { return }
+        ledger?.record(LedgerEvent.failedClosed, detail: ["reason": reason])
     }
 
     // MARK: - Diagnosis

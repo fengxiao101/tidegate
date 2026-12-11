@@ -739,7 +739,8 @@ func runDaemon(_ options: Options) throws -> Int32 {
                     lastPolicyError = message
                 }
                 do {
-                    try MacAgent.failClosed(pfctl: Pfctl())
+                    try MacAgent.failClosed(pfctl: Pfctl(), ledger: makeLedger(options),
+                                            reason: message)
                 } catch {
                     log("ERROR  could not even fail closed: \(error). "
                         + "Recover with: \(InstallPaths.recovery)")
@@ -831,7 +832,8 @@ func runWatchdog(_ options: Options) throws -> Int32 {
         // to stop blocking.
         guard isConfiguredToEnforce(options) else { throw error }
         log("WATCHDOG  cannot use \(options.policyPath) (\(error)) — blocking everything")
-        try MacAgent.failClosed(pfctl: Pfctl())
+        try MacAgent.failClosed(pfctl: Pfctl(), ledger: makeLedger(options),
+                                reason: "watchdog: \(error)")
     }
     return 1  // non-zero: this ran because something else was not running
 }

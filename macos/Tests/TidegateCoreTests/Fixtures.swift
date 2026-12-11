@@ -9,13 +9,17 @@ import Foundation
 import XCTest
 
 enum Fixtures {
-    /// .../macos/Tests/TidegateCoreTests/Fixtures.swift -> repo root
-    static let directory: URL = URL(fileURLWithPath: #filePath)
+    /// .../macos/Tests/TidegateCoreTests/Fixtures.swift -> repo root. Every
+    /// test that reads a file from the repo starts here.
+    static let repository: URL = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()   // TidegateCoreTests
         .deletingLastPathComponent()   // Tests
         .deletingLastPathComponent()   // macos
         .deletingLastPathComponent()   // repo root
-        .appendingPathComponent("shared/conformance")
+    static let directory = repository.appendingPathComponent("shared/conformance")
+    /// The installer, the uninstaller and the job templates.
+    static let ops = repository.appendingPathComponent("macos/ops")
+    static let examplePolicy = repository.appendingPathComponent("shared/example-policy.json")
 
     static func load(_ name: String) throws -> [String: Any] {
         let url = directory.appendingPathComponent(name)

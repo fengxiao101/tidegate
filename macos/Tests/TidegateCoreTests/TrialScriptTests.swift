@@ -15,9 +15,7 @@ final class TrialScriptTests: XCTestCase {
     private var dir: URL!
     private var calls: URL { dir.appendingPathComponent("calls.log") }
 
-    private static let ops = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().deletingLastPathComponent()
-        .deletingLastPathComponent().appendingPathComponent("ops")
+    private static let ops = Fixtures.ops
 
     override func setUpWithError() throws {
         dir = FileManager.default.temporaryDirectory

@@ -10,9 +10,7 @@ import XCTest
 
 final class InstallerGateTests: XCTestCase {
     private var dir: URL!
-    private static let ops = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().deletingLastPathComponent()
-        .deletingLastPathComponent().appendingPathComponent("ops")
+    private static let ops = Fixtures.ops
     private static let installer = ops.appendingPathComponent("install.sh")
     private static let uninstaller = ops.appendingPathComponent("uninstall.sh")
 

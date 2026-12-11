@@ -188,8 +188,9 @@ mutation check breaks each important property on purpose and fails if no test
 notices: a test that cannot fail has happened here more than once.
 
 Every push and pull request runs the same checks on GitHub: `check-all.sh` on
-macOS, and the box tests (Python 3.11) and both container proofs on ARM
-Linux. See [CONTRIBUTING.md](CONTRIBUTING.md) before sending a change.
+macOS, and on ARM Linux the box tests (Python 3.11 and 3.13) and both
+container proofs. The mutation suite runs there every week. See
+[CONTRIBUTING.md](CONTRIBUTING.md) before sending a change.
 
 ## Layout
 

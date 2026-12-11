@@ -61,6 +61,7 @@ FLAGS_SWIFT = ROOT / "macos/Sources/TidegateCore/CommandFlags.swift"
 INSTALL_SH = ROOT / "macos/ops/install.sh"
 UNINSTALL_SH = ROOT / "macos/ops/uninstall.sh"
 PFCTL_SWIFT = ROOT / "macos/Sources/TidegateCore/Pfctl.swift"
+CLI_SWIFT = ROOT / "macos/Sources/tidegatectl/main.swift"
 UI_PY = ROOT / "box/tidegate/ui.py"
 AUDIT_PY = ROOT / "box/tidegate/audit.py"
 POLICY_SWIFT = ROOT / "macos/Sources/TidegateCore/Policy.swift"
@@ -462,6 +463,21 @@ _TABLE = [
     ("swift", FLAGS_SWIFT, "installed state: a committed apply skips the client and edit checks",
      "        commit && followsPolicyInForce.contains(command)",
      "        false && followsPolicyInForce.contains(command)", "full"),
+    ("python", ENFORCER_PY, "box: failing closed is recorded on every tick",
+     "        if self._applied_text != panic_text:\n            self._record(",
+     "        if True:\n            self._record(", "full"),
+    ("python", ENFORCER_PY, "box: failing closed is never recorded",
+     "        if self._applied_text != panic_text:\n            self._record(",
+     "        if False:\n            self._record(", "full"),
+    ("swift", AGENT_SWIFT, "mac: failing closed is recorded on every tick",
+     "        guard !wasAlready else { return }", "        guard true else { return }", "full"),
+    ("swift", AGENT_SWIFT, "mac: failing closed is never recorded",
+     "        guard !wasAlready else { return }", "        return", "full"),
+    ("swift", CLI_SWIFT, "cli: a committed change with another policy goes through",
+     "        try refuseUnsafeInvocation(command, options)\n", "", "full"),
+    ("swift", CLI_SWIFT, "cli: run starts without saying whether it enforces",
+     'guard options.commit != options.dryRun else {\n        throw Failure(\n            "run needs',
+     'guard true else {\n        throw Failure(\n            "run needs', "full"),
     ("swift", PFCTL_SWIFT, "apply: rules are loaded before they are written down",
      "        try persist(ruleset)\n        try load(ruleset)",
      "        try load(ruleset)\n        try persist(ruleset)", "full"),

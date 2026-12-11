@@ -443,7 +443,7 @@ final class ResilienceOfEnforcementTests: XCTestCase {
         // The point of it: this path has to work when the policy is the thing
         // that is missing.
         let pfctl = FakePfctl()
-        let loaded = try MacAgent.failClosed(pfctl: pfctl)
+        let loaded = try MacAgent.failClosed(pfctl: pfctl, reason: "test")
         XCTAssertTrue(loaded.contains("block drop out quick all"))
         XCTAssertEqual(pfctl.loaded.last, loaded)
         XCTAssertEqual(pfctl.persisted.last, loaded, "must survive a reboot too")
@@ -455,7 +455,7 @@ final class ResilienceOfEnforcementTests: XCTestCase {
         // it comes back — and refusing to load them would be worse.
         let pfctl = FakePfctl()
         pfctl.enableFails = true
-        let loaded = try MacAgent.failClosed(pfctl: pfctl)
+        let loaded = try MacAgent.failClosed(pfctl: pfctl, reason: "test")
         XCTAssertEqual(pfctl.loaded.last, loaded)
     }
 
@@ -463,7 +463,7 @@ final class ResilienceOfEnforcementTests: XCTestCase {
         // Nothing was loaded, so the caller must not report a block.
         let pfctl = FakePfctl()
         pfctl.failLoads = 1
-        XCTAssertThrowsError(try MacAgent.failClosed(pfctl: pfctl))
+        XCTAssertThrowsError(try MacAgent.failClosed(pfctl: pfctl, reason: "test"))
     }
 
     // MARK: a de-referenced anchor
@@ -801,5 +801,56 @@ final class AFutureHeartbeatIsNotFreshTests: XCTestCase {
         XCTAssertEqual(MacAgent.daemonIsWorking(hasProcess: true, lastApplied: future, now: now), false)
         XCTAssertEqual(MacAgent.daemonIsWorking(hasProcess: true, lastApplied: now.addingTimeInterval(5),
                                                 now: now), true, "a small clock step is not a freeze")
+    }
+}
+
+/// Failing closed is written to the ledger once per failure, as on the box:
+/// the daemon ticks every 30 seconds, and a line per tick would bury the
+/// events that matter.
+final class FailingClosedIsRecordedTests: XCTestCase {
+    private func ledger() -> Ledger {
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tidegate-ledger-\(UUID().uuidString).jsonl")
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        return Ledger(path: file.path)
+    }
+
+    private func failures(_ ledger: Ledger) -> [[String: Any]] {
+        ledger.records().filter { $0["kind"] as? String == LedgerEvent.failedClosed }
+    }
+
+    func testAnUnreadablePolicyIsRecordedOnceWhileItLasts() throws {
+        let ledger = ledger()
+        let pfctl = FakePfctl()
+        try MacAgent.failClosed(pfctl: pfctl, ledger: ledger, reason: "policy unreadable")
+        try MacAgent.failClosed(pfctl: pfctl, ledger: ledger, reason: "policy unreadable")
+        XCTAssertEqual(failures(ledger).count, 1)
+        XCTAssertEqual(failures(ledger).first?["reason"] as? String, "policy unreadable")
+    }
+
+    func testAFailedApplyIsRecordedOnceWhileItLasts() throws {
+        let ledger = ledger()
+        let pfctl = FakePfctl()
+        let agent = try MacAgent(policy: try Policy.parse(document()), clientKey: "laptop",
+                                 pfctl: pfctl, ledger: ledger)
+        for _ in 0..<2 {
+            pfctl.failLoads = 1   // the intended rules fail; the panic rules load
+            let applied = try agent.apply(at: mondayTenAM, commit: true)
+            XCTAssertNotNil(applied.panickedWith)
+        }
+        XCTAssertEqual(failures(ledger).count, 1)
+    }
+
+    func testARecoveryThenAnotherFailureIsRecordedAgain() throws {
+        let ledger = ledger()
+        let pfctl = FakePfctl()
+        let agent = try MacAgent(policy: try Policy.parse(document()), clientKey: "laptop",
+                                 pfctl: pfctl, ledger: ledger)
+        pfctl.failLoads = 1
+        _ = try agent.apply(at: mondayTenAM, commit: true)
+        _ = try agent.apply(at: mondayTenAM, commit: true)   // recovers
+        pfctl.failLoads = 1
+        _ = try agent.apply(at: mondayTenAM, commit: true)
+        XCTAssertEqual(failures(ledger).count, 2)
     }
 }

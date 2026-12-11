@@ -33,8 +33,7 @@ final class CommandFlagsTests: XCTestCase {
         // Read from the real launchd plists, not a copy of their arguments:
         // refusing a flag one of them passes would install a daemon that
         // exits on start, and a hardcoded list here would not notice.
-        let ops = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("ops")
+        let ops = Fixtures.ops
         for name in ["tidegate.daemon.plist", "tidegate.watchdog.plist"] {
             let data = try Data(contentsOf: ops.appendingPathComponent(name))
             let plist = try XCTUnwrap(

@@ -1,9 +1,9 @@
 # Every check in check-all.sh, on GitHub's machines, for every push and pull
-# request. Two jobs because they need different hosts: the Mac layer needs
-# macOS, and the box's container proofs need Linux with Docker.
+# request, plus the mutation suite once a week. The Mac layer needs macOS;
+# the box's container proofs need Linux with Docker.
 #
 # GOTCHA: the OpenWrt test image is ARM64 (box/ops/openwrt-test.Dockerfile),
-# so the Linux job uses an ARM runner rather than emulating ARM on x86. Those
+# so the Linux jobs use an ARM runner rather than emulating ARM on x86. Those
 # runners are free for public repositories only. Labels checked 2026-12-11
 # (docs/01 §13).
 #
@@ -13,6 +13,11 @@ name: checks
 on:
   push:
   pull_request:
+  # The mutation suite: slower, and it checks the tests rather than the code,
+  # so weekly is enough to notice a test that has stopped testing anything.
+  schedule:
+    - cron: "17 6 * * 1"   # Mondays, 06:17 UTC
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -34,21 +39,58 @@ jobs:
       # hardware" check skips itself here: GitHub's macOS runners are VMs.
       - run: ./check-all.sh
 
+  box-tests:
+    name: box tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        # The oldest the box supports (Raspberry Pi OS ships it), and the one
+        # OpenWrt 25.12 ships.
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      # The image box/tests/test_nft_syntax.py looks for. Without it that test
+      # skips, and here it should run: these are the jobs with Docker.
+      - run: docker build -q -f box/ops/nft-check.Dockerfile -t tidegate-nft:local box
+      - run: cd box && python3 -m unittest discover -s tests -t . -q
+
   box-in-containers:
     name: real nftables, OpenWrt and systemd installs (Linux)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      # The oldest Python the box supports (Raspberry Pi OS ships 3.11);
-      # the macOS job covers a current one.
+      # Each runs its Python inside its own containers.
+      - run: box/ops/verify-in-containers.sh
+      - run: box/ops/verify-install.sh
+
+  # Each layer's mutants where all of its tests can run: the box's need
+  # Docker for the nft syntax test, the Mac's need macOS.
+  mutations-box:
+    name: every box test can fail (mutations)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
-      # The image box/tests/test_nft_syntax.py looks for. Without it that test
-      # skips, and here it should run: this is the one job with Docker.
       - run: docker build -q -f box/ops/nft-check.Dockerfile -t tidegate-nft:local box
-      - name: box tests, with generated rules checked by real nft
-        run: cd box && python3 -m unittest discover -s tests -t . -q
-      - run: box/ops/verify-in-containers.sh
-      - run: box/ops/verify-install.sh
+      - run: python3 shared/conformance/mutation_check.py python
+
+  mutations-mac:
+    name: every Mac test can fail (mutations)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python shared/conformance/mutation_check.py swift
