@@ -34,8 +34,8 @@ the front door for most users, even though the box is the stronger layer.
 
 | Layer | Strength | State |
 |---|---|---|
-| 0 — box (Linux, nftables) | Strongest: off-device | **Proven in containers** on OpenWrt 25.12 (procd) and Debian (systemd): packets stop, unlocks and window ends lift the block, installs and uninstalls are gated, a damaged policy plus a reboot still blocks. Never run on router hardware. Detail: [box/README](../box/README.md#what-is-proven-and-what-is-assumed). |
-| 1 — Mac (pf) | Strong: root packet filter | Tests pass; generated rules accepted by the real `pfctl`; the daemon has switched modes on schedule in a dry run. **Never installed, never run as root.** Detail: [macos/README](../macos/README.md#what-is-proven-and-what-is-assumed). |
+| 0 — box (Linux, nftables) | Strongest: off-device | **Proven in containers** on OpenWrt 25.12 (procd) and Debian (systemd): packets stop, unlocks and window ends lift the block, installs and uninstalls are gated, a damaged policy plus a reboot still blocks — here and on every push, on GitHub's ARM runner. Never run on router hardware. Detail: [box/README](../box/README.md#what-is-proven-and-what-is-assumed). |
+| 1 — Mac (pf) | Strong: root packet filter | Tests pass, here and on GitHub's macOS runner; generated rules accepted by the real `pfctl`; the daemon has switched modes on schedule in a dry run. **Never installed, never run as root.** Detail: [macos/README](../macos/README.md#what-is-proven-and-what-is-assumed). |
 | 2 — iPhone | Weakest: user-revocable | Not started: needs a paid Apple Developer membership and a gated entitlement, deliberately deferred. |
 
 ## Priorities, and why in this order
@@ -83,6 +83,9 @@ on each layer". The next real risk is on hardware nobody has run this on.
   handed a hypothesis tends to return it confirmed.
 - Nothing is "proven" in a table until a command produced the evidence, and
   every new test is mutated once to show it can fail.
+- Every push runs `check-all.sh` on GitHub's macOS runner, and the box tests
+  and both container proofs on its ARM Linux runner
+  (`.github/workflows/checks.yml`). The mutation suite is run by hand.
 
 ## Decisions
 
@@ -463,3 +466,12 @@ reload on SIGHUP but match exact names only, so `reddit.com` would not cover
   CONTRIBUTING.md, .gitignore, and a docs link checker in `check-all`.
   370 Python and 208 Swift tests; 123 mutations, all caught in 16 minutes;
   both container harnesses pass on OpenWrt and Debian.
+- **2026-12-11, checkpoint 11 (afternoon).** Published as
+  github.com/fengxiao101/tidegate (public, MIT). The first CI run passed on
+  macOS — GitHub's Swift toolchain builds it with no warnings — and failed on
+  Linux: the nft syntax test used a host nft whenever one was installed,
+  which needs root even to check a ruleset. A diagnostic run on a temporary
+  branch ruled out AppArmor, seccomp and a missing kernel module; the test
+  now uses a host nft only as root. Both jobs now pass: 370 box tests on
+  Python 3.11 with the nft tests really running, and both container proofs.
+  README gained "How it works", with the unlock as a diagram.

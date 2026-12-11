@@ -826,8 +826,8 @@ and changelog, read 2026-12-11:
 - **`macos-latest` is macOS 26** on Apple silicon since mid-2026
   ([changelog](https://github.blog/changelog/2026-02-26-macos-26-is-now-generally-available-for-github-hosted-runners/)).
   Its Swift may be older than the 6.4 this was built with; the package asks
-  for tools version 6.0, and only a real run will show whether anything newer
-  slipped in.
+  for tools version 6.0. *Measured on the first run:* it builds there with no
+  warnings, and every test passes.
 - **GitHub's macOS runners are VMs**, so `check-all.sh` skips its "VM proof
   refuses on hardware" check there (it keys on `kern.hv_vmm_present`).
 - **Python 3.11** is the oldest the box claims (Raspberry Pi OS ships it). No

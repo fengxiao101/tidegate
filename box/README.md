@@ -316,7 +316,7 @@ none:
 | dnsmasq accepting the blocklist | **Proven against dnsmasq 2.93**, which is how we found it had never worked: the reload was a SIGHUP, and dnsmasq does not re-read config on SIGHUP (docs/01 §6) |
 | A deleted table being noticed | **Proven against a real kernel.** Deleting it gives internet at once and the daemon restores it within a tick, now writing `enforcement_restored`; `doctor` counts them |
 | Killing the daemon | **Proven not to work.** The kernel keeps the loaded rules, so the block stays in force with nothing running |
-| Installing, rebooting, uninstalling | **Proven in containers** by `ops/verify-install.sh`, on OpenWrt 25.12 (procd) and Debian (systemd), each booted with its real init as PID 1: the dry run changes nothing, the block is in force after install, it comes back after a restart even with a damaged policy, and uninstalling during a block is refused |
+| Installing, rebooting, uninstalling | **Proven in containers** (here, and on every push on GitHub's ARM runner) by `ops/verify-install.sh`, on OpenWrt 25.12 (procd) and Debian (systemd), each booted with its real init as PID 1: the dry run changes nothing, the block is in force after install, it comes back after a restart even with a damaged policy, and uninstalling during a block is refused |
 | Anything about OpenWrt beyond that | **Unproven on hardware.** The container is OpenWrt's own rootfs, but shares the Mac's Linux VM kernel; no router has run this, and real Wi-Fi bridging is untested |
 | Real Wi-Fi, and a device rotating its MAC | **Unproven.** `doctor`'s `devices visible` check is the warning for it, itself only unit-tested |
 

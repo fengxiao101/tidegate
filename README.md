@@ -34,6 +34,42 @@ a deadline. If a block strands you anyway:
   Print it before installing: you cannot read it on a blocked Mac.
 - **Box:** [If the box strands you offline](box/README.md#if-the-box-strands-you-offline).
 
+## How it works
+
+- **One schedule file** names your devices and the times each is blocked.
+  Both layers read the same file and are tested against the same fixtures
+  (`shared/conformance/`), so they agree minute by minute.
+- **A packet filter enforces it, not an app.** On the box, nftables drops
+  the blocked devices' traffic as it passes through. On the Mac, a root
+  daemon reloads pf rules every 30 seconds, and a watchdog job takes over if
+  the daemon stops.
+- **Unlocking costs time.** Asking starts a wait you cannot shorten;
+  rebooting restarts it rather than skipping it. Confirm within a few minutes
+  of the wait ending, or start again. Emergency unlocks skip the wait but are
+  limited for life. With the default settings:
+
+  ```mermaid
+  stateDiagram-v2
+      direction LR
+      Blocked --> Waiting: unlock request
+      Waiting --> Blocked: unlock cancel
+      Waiting --> Confirmable: 15 min served
+      Confirmable --> Unlocked: unlock confirm
+      Confirmable --> Blocked: 5 min pass unconfirmed
+      Unlocked --> Blocked: 30 min later
+      Blocked --> Unlocked: emergency (5 for life)
+  ```
+
+- **Everything is recorded.** Unlocks, emergencies, forced removals and rules
+  removed behind its back go into an append-only ledger, which also keeps a
+  deleted lock file from refilling the emergencies.
+- **Changing your mind is gated.** During a block the installers accept only
+  a policy at least as strict at every minute of the week; anything looser,
+  or uninstalling, needs `--force`, which is recorded.
+- **It fails closed.** A damaged policy, a crash or a reboot leaves the block
+  in place and says so: a blocker that quietly stops blocking is worse than
+  none.
+
 ## Which part is for you
 
 | You have | Use | How strong |
@@ -150,6 +186,10 @@ schedules, the unlock state machine, policy errors, how the ledger is read —
 live as fixtures in `shared/conformance/`, and both test suites run them. The
 mutation check breaks each important property on purpose and fails if no test
 notices: a test that cannot fail has happened here more than once.
+
+Every push and pull request runs the same checks on GitHub: `check-all.sh` on
+macOS, and the box tests (Python 3.11) and both container proofs on ARM
+Linux. See [CONTRIBUTING.md](CONTRIBUTING.md) before sending a change.
 
 ## Layout
 
