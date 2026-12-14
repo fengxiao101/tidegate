@@ -4,254 +4,321 @@
 [![release](https://img.shields.io/github/v/release/fengxiao101/tidegate)](https://github.com/fengxiao101/tidegate/releases)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-A self-imposed internet blocker, built to hold when you'd rather it didn't.
+**A self-imposed internet blocker built to hold when you would rather it
+didn't.**
 
-Most blockers are a filter you can switch off in ten seconds, and the moment
-you most want to is the moment they exist for. Tidegate starts from a
-different question: **where does the block live, and what does it cost to
-undo?**
+Most blockers are apps that can be disabled in a few seconds. That is useful
+for avoiding distractions, but it fails at the exact moment a commitment
+matters. Tidegate starts from a different question:
 
-- **A packet filter enforces the block, not an app.** That can be nftables on
-  a small router between your devices and the internet, or `pf` driven by a
-  root daemon on a Mac.
-- **Unlocking costs time.** You ask, wait out a delay you cannot shorten, then
-  confirm. Emergency unlocks skip the wait, and you get five for life.
-- **Every way around it that we know of is written down,** with what it costs
-  and whether it is closed, detected or accepted.
+> Where should the block live, and what should it cost to undo?
 
-It is for one adult restricting their own access, who is comfortable with a
-terminal and a JSON file. It is not parental control.
+Tidegate can enforce a block in two places:
+
+- on a small Linux router (OpenWrt, a Linux distribution made for routers, or
+  Debian), using the kernel's `nftables` firewall; or
+- on a Mac, using macOS's built-in `pf` firewall and a privileged Swift
+  service.
+
+Both implementations read the same policy format and implement the same
+delayed-unlock behavior. An unlock is not an instant off switch: request it,
+wait for the configured delay, then confirm it during a short window.
+
+- **Packet-level enforcement:** the block is loaded into a kernel firewall,
+  not maintained by a window that must stay open.
+- **Commitment-aware unlocking:** early access takes time and a second,
+  deliberate confirmation.
+- **An explicit threat model:** known bypasses are closed, detected, narrowed,
+  or accepted in writing.
+- **Two implementations, one contract:** Python and Swift are checked against
+  the same hand-written behavior cases.
+
+[Design](#design) · [Threat model](#threat-model) ·
+[Verified evidence](#what-is-verified) ·
+[Safe trial](#try-it-without-changing-your-network) · [Installation](#installing)
+
+Tidegate is for an adult restricting their own access. It is not parental
+control, monitoring software, or a claim that a device owner can be made
+powerless over their own machine. Version 0.1 is a developer preview; its
+current proof boundaries are summarized in [What is verified](#what-is-verified).
+
+## Why Tidegate exists
+
+Blocking traffic is the easy part. The difficult part is making the block
+survive a change of mind.
+
+If the block runs only inside an ordinary app, the same user who enabled it
+can usually disable or delete it. Tidegate moves enforcement below the app:
+into the operating system's packet filter, or onto another machine in the
+network path. It then adds deliberate friction to the supported escape route.
+
+This does not make Tidegate unbreakable. Someone with administrator access to
+the Mac can defeat the Mac layer; someone with root access to the router can
+defeat the router layer. The goal is to turn an impulsive click into a
+deliberate action whose cost is understood and, where possible, recorded.
 
 ## Design
 
-### The adversary is you, ten minutes from now
+### One policy, two enforcement layers
 
-That person knows how the blocker works and wants it off. The
-[threat model](docs/02-architecture-and-plan.md#2-threat-model) lists 48
-things they might try, and says what happens to each. A few:
+A JSON policy names devices, weekly blocking windows, permitted destinations,
+and the unlock rules. The Python router implementation and the Swift Mac
+implementation parse that policy independently.
 
-| They try to | What happens |
+```mermaid
+flowchart LR
+    P[Policy<br/>schedule, devices, unlock rules]
+    P --> B[Router service<br/>Python]
+    P --> M[Mac service<br/>Swift]
+    B --> N[Linux nftables<br/>filters traffic through the router]
+    M --> F[macOS pf<br/>filters traffic from the Mac]
+    B --> L[Append-only event ledger]
+    M --> L
+```
+
+`nftables` and `pf` are kernel-level firewalls. Tidegate generates a small set
+of rules for them; the firewall performs the actual packet drop. This matters
+because closing a terminal or web page does not remove rules already loaded
+into the kernel.
+
+| Layer | Where it runs | What it can enforce | Principal limitation |
+|---|---|---|---|
+| **Router box** | OpenWrt or Debian between a device and the internet | Traffic from every named device that must pass through the box | A device can use another network; root on the box can remove the rules |
+| **Mac service** | A root-owned service on the blocked Mac | Outbound traffic from that Mac | A Mac administrator can disable or replace it |
+| **iPhone** | Not implemented | Research only | iOS does not expose an API that lets an ordinary app disconnect the device |
+
+The router is the stronger boundary because the blocked device does not own
+it. The Mac layer is easier to try and can directly test whether its own
+traffic stops. The two layers are useful separately and can also reinforce
+each other.
+
+### Three operating modes
+
+| Mode | Behavior |
 |---|---|
-| Set the clock forward to skip a wait | Nothing: waits run on a clock that cannot be set |
-| Reboot to escape a wait | The wait starts again. A reboot is detected by the kernel's boot ID, which uptime alone misses |
-| Delete the lock file to get their emergencies back | The count cannot go back up: an append-only ledger sets its floor |
-| Reinstall with a looser schedule mid-block | Refused, unless the new one is at least as strict at every minute of the week. `--force` overrides this, and the override is recorded |
-| Delete the box's firewall rules by hand | They are back within one tick, and the ledger records it |
-| Run as root, or as a Mac administrator | Accepted: root can undo any layer on its own device. That is why the strongest layer is a separate box, and why the Mac layer is meant for a daily account without admin rights |
+| `allow` | Normal networking |
+| `soft` | Selected domains are answered as nonexistent by the router's DNS resolver (router only: `pf` matches addresses, not names, so the Mac reports soft mode as not enforced) |
+| `block_all` | Internet packets are dropped; explicitly exempted destinations remain reachable |
 
-Accepted bypasses are tagged `BYPASS:` in the code. Besides root, the main
-ones are:
+`soft` mode is convenience, not strong enforcement: encrypted DNS such as
+DNS-over-HTTPS can bypass a DNS blocklist. `block_all` is the enforcement
+mode.
 
-- A device can leave your network (mobile data, another Wi-Fi).
-- The gentler `soft` mode is DNS filtering, which DNS-over-HTTPS walks past.
-  `block_all` is the real block.
+### Unlocking costs time
 
-### Enforcement lives where you can't easily reach it
-
-| Layer | Where it runs | To undo it, you would have to |
-|---|---|---|
-| 0 — **the box** | A router between your devices and the internet: Python and nftables, on OpenWrt or Debian | Change your network physically. Nothing on a blocked device can switch it off, as long as the box is its only way out |
-| 1 — **the Mac** | A root daemon that reloads `pf` rules every 30 seconds, plus a watchdog job in case the daemon stops (Swift) | Use an administrator account |
-| 2 — **the iPhone** | Screen Time, with its passcode held by someone else | Ask them. No app can really disconnect an iPhone ([research](docs/01-research-findings.md#1-the-core-question)), so there is no Tidegate app yet |
-
-### Friction is the product
-
-Commercial focus devices (an NFC puck, a keychain tag) block nothing
-themselves. The phone's Screen Time does the blocking; the tag is a key, and
-the barrier is the distance to it
-([research §5](docs/01-research-findings.md#5-commitment-devices--what-the-market-already-proved)).
-Tidegate keeps that idea and puts real enforcement under it. The unlock is
-the designed part. With the default settings:
+The default example policy uses a 15-minute wait, a 5-minute confirmation
+window, a 30-minute unlock, and five emergency unlocks. All four values are
+policy settings.
 
 ```mermaid
 stateDiagram-v2
     direction LR
-    Blocked --> Waiting: unlock request
-    Waiting --> Blocked: unlock cancel
-    Waiting --> Confirmable: 15 min served
-    Confirmable --> Unlocked: unlock confirm
-    Confirmable --> Blocked: 5 min pass unconfirmed
-    Unlocked --> Blocked: 30 min later
-    Blocked --> Unlocked: emergency (5 for life)
+    Blocked --> Waiting: request unlock
+    Waiting --> Blocked: cancel
+    Waiting --> Confirmable: delay completes
+    Confirmable --> Unlocked: confirm in time
+    Confirmable --> Blocked: confirmation window expires
+    Unlocked --> Blocked: unlock duration expires
+    Blocked --> Unlocked: use a limited emergency unlock
 ```
 
-### It fails closed, and keeps a record
+The wait uses elapsed time that cannot be shortened by changing the wall
+clock. Rebooting restarts a pending wait and ends an active unlock. An
+append-only ledger records unlocks, emergency use, forced changes, and detected
+firewall tampering.
 
-A damaged policy, a crash, a missing file or a reboot leaves the block in
-place, and Tidegate says so. The box falls back to the last policy that
-loaded cleanly; the Mac falls back to blocking everything. A blocker that
-quietly stops blocking is worse than none, because you trust it.
+The ledger provides accountability, not magic protection against root. A root
+user can delete the state and the ledger; the threat model says so plainly.
 
-An append-only ledger records:
+### Failure keeps the block visible
 
-- every unlock;
-- every emergency;
-- every forced change;
-- every rule removed behind Tidegate's back.
+During a block, an unreadable policy or failed rule update must not silently
+restore internet access. The router keeps the last policy that loaded
+successfully. The Mac service falls back to a blocking ruleset. Diagnostic
+commands report the failure instead of presenting a healthy state.
 
-Against someone with root, the ledger is accountability, not prevention, and
-the docs say so.
+This is **fail-closed** behavior: uncertainty preserves the restriction. It is
+also why first installation requires a timed trial and a written recovery
+path. A blocker that fails closed without recovery is a trap, not a tool.
 
-### Two implementations, one specification
+## Threat model
 
-The box is Python using only the standard library: it runs unattended on a
-router, where every dependency is a liability. The Mac layer is Swift, also
-with no dependencies. They share no code, so four checks hold them to the
-same behaviour:
+The adversary is the owner ten minutes from now: technically informed,
+impatient, and looking for the shortest way around the block.
 
-- **Shared fixtures.** About 250 hand-written cases in
-  [`shared/conformance/`](shared/conformance/) cover schedules, the unlock
-  state machine, policy errors, strictness and the ledger. Both test suites
-  run them.
-- **A parity sweep.** It asks both layers the same question at every half
-  hour across eight days, and fails on any disagreement.
-- **A parser fuzzer.** Every malformed policy must be refused by both layers,
-  and must never crash either one.
-- **Mutation testing.** The check breaks 132 important properties on
-  purpose, one at a time, and fails if no test notices.
+The current [threat model](docs/02-architecture-and-plan.md#2-threat-model)
+records 50 bypass scenarios. Each row says whether the attempt is closed,
+detected, narrowed, accepted, or still open. Examples:
 
-## What building it turned up
-
-Most of the work went into finding things that looked fine and weren't. Each
-is written up in [the design history](docs/02-architecture-and-plan.md) or
-[the decision log](docs/05-roadmap.md#decisions), with how it was found. Some
-examples:
-
-- **pf runs rules in an anchor only if the main ruleset references it.**
-  Without that line, the rules show as loaded while no packet is filtered.
-  Tidegate checks that its anchor is actually reached, and fails if it is
-  not.
-- **On OpenWrt, `/var` is RAM.** While the ledger lived there, a reboot
-  refilled the emergency allowance: two left before the reboot, three after.
-  The ledger now lives on flash.
-- **Detecting reboots by uptime misses some.** If the new boot's uptime had
-  already passed the old reading, one emergency could last indefinitely. Both
-  layers now compare the kernel's boot ID.
-- **dnsmasq's SIGHUP does not re-read its configuration.** Soft mode reported
-  success while filtering nothing until it first ran against a real resolver.
-  It now restarts dnsmasq, and a container test checks a real lookup.
-- **A newline in a device name could become a firewall rule.** The rule
-  accepted traffic ahead of the drops while every check still said
-  "blocked". Names are now limited to safe characters on both layers.
-
-## Status
-
-| Layer | State |
+| Attempt | Tidegate's response |
 |---|---|
-| Box | Proven in Linux containers on every push, on OpenWrt 25.12's own userland and on Debian. Packets stop; an unlock or the end of a window lifts the block; installs are gated; a damaged policy plus a reboot still blocks. Not yet run on router hardware |
-| Mac | Tests pass, and the real `pfctl` accepts the generated rules. **It has not yet run as root on a real install:** wait for that before relying on it. A VM script is ready to prove it ([help wanted](docs/05-roadmap.md#help-wanted-two-proofs-that-need-hardware)) |
-| iPhone | Not started. Use Screen Time, with someone else holding the passcode |
+| Set the clock forward to finish an unlock wait | The wait uses a clock that cannot be set |
+| Reboot during a wait or temporary unlock | The wait restarts; the unlock ends |
+| Delete the lock state to refill emergency unlocks | The append-only ledger sets the minimum count and the deletion is reported |
+| Install a weaker schedule during a block | Refused unless forced; a forced change is recorded |
+| Delete the router's live firewall table | The service restores it on the next tick and records the event |
+| Leave the controlled network or use administrator/root access | Accepted limitation; documented rather than presented as solved |
 
-What comes next, and why: [`docs/05-roadmap.md`](docs/05-roadmap.md).
+Accepted weaknesses are tagged `BYPASS:` in the source so they remain easy to
+find during review.
 
-## Try it without touching your machine
+## What is verified
 
-Nothing below needs your password or changes anything on your Mac. Commands
-that *could* change something all need `sudo` and `--commit`, and none of
-these use either.
+Verification is separated by what it actually demonstrates. A unit test can
+prove schedule arithmetic; it cannot prove packets stop on a real network.
+
+| Area | Evidence | Remaining gap |
+|---|---|---|
+| Shared behavior | Python and Swift run the same hand-written schedule, policy, lock, ledger, warning, and strictness cases; an additional sweep compares both implementations across time | Both implementations could still share the same mistaken assumption |
+| Malformed policies | Both parsers agree on 583 generated malformed inputs without crashing | Generated cases are not a proof against every possible input |
+| Router packet path | A two-container test first proves a client has internet, then proves `block_all` stops raw-IP and DNS traffic while the local status page stays reachable; unlock and schedule expiry restore access | Containers do not prove real Wi-Fi, rotating device addresses, or router hardware |
+| Router installation | OpenWrt and Debian containers, each using its real service manager, install, enforce, survive a damaged policy and reboot, gate changes during a block, and uninstall cleanly when forced | No physical router or firmware-upgrade trial yet |
+| Mac rules | Swift tests pass and macOS `pfctl` accepts the generated rules | The service has not been installed as root in a disposable Mac VM |
+
+The exact commands, environment, observed output, and boundaries of each claim
+are recorded in [Verification](docs/verification.md). Current project status
+and open hardware work are tracked in the [roadmap](docs/05-roadmap.md).
+
+## How the two implementations stay aligned
+
+The router and Mac layers deliberately share a specification rather than
+executable code. That avoids making the router depend on Swift or the Mac
+depend on Python, but it creates a risk: the two implementations can drift.
+
+The repository addresses that risk in four ways:
+
+1. **Hand-written conformance fixtures.** Six fixture sets currently contain
+   142 cases covering schedules, policy errors and warnings, unlock state,
+   ledger recovery, and policy strictness.
+2. **A parity sweep.** Both implementations are queried at every half hour
+   across multiple eight-day spans, including daylight-saving transitions.
+3. **A parser fuzzer.** It generates 583 malformed policies and requires both
+   implementations to reject or accept them alike without crashing.
+4. **Mutation testing.** The checker introduces 132 specific defects—such as
+   reversing a boundary or weakening a validation rule—and expects a test to
+   fail for each one. In the recorded 2026-12-14 full run, all 132 were caught.
+
+The fixtures and their design are documented in
+[`shared/conformance/`](shared/conformance/README.md).
+
+## Bugs that changed the design
+
+Several important failures looked correct until tested against the real
+platform behavior:
+
+- **A loaded macOS firewall rule can still be inactive.** Tidegate keeps its
+  rules in a `pf` *anchor*, a named sub-ruleset, and macOS ignores an anchor
+  unless the main ruleset references it.
+  Tidegate checks the reference as well as the rule contents.
+- **On OpenWrt, `/var` is held in memory.** An early ledger stored
+  there disappeared on reboot and refilled the emergency allowance. Persistent
+  state now lives under `/etc/tidegate`.
+- **Uptime alone does not reliably identify a reboot.** A new boot can already
+  have a greater uptime than the previously recorded value. Tidegate also
+  records the kernel's boot identifier.
+- **Reloading the router's DNS server did not reload its configuration.**
+  `dnsmasq` needs a full restart to reread its files, so soft mode once
+  reported success while resolving blocked domains normally. The service now
+  restarts the resolver, and a container test performs real DNS lookups.
+- **A device name could become firewall syntax.** Control characters in policy
+  strings could inject an unintended rule. Both parsers and both rule
+  generators now reject unsafe text.
+
+The longer history, including approaches that were rejected, is in
+[Architecture and plan](docs/02-architecture-and-plan.md) and the
+[decision log](docs/05-roadmap.md#decisions).
+
+## Try it without changing your network
+
+The following commands do not need `sudo` and do not load firewall rules.
+They build the Mac implementation, validate the example policy, calculate the
+current mode, and print the rules Tidegate would apply:
 
 ```bash
-# The Mac layer: build it, then ask it what it would do.
-cd macos && swift build
+cd macos
+swift build
 .build/debug/tidegatectl validate --policy ../shared/example-policy.json
-.build/debug/tidegatectl status   --client laptop --policy ../shared/example-policy.json
-.build/debug/tidegatectl rules    --client laptop --policy ../shared/example-policy.json --mode block_all
-cd ..
+.build/debug/tidegatectl status --client laptop --policy ../shared/example-policy.json
+.build/debug/tidegatectl rules --client laptop --policy ../shared/example-policy.json --mode block_all
+```
 
-# The box layer: the same questions.
+`status` reports the mode in force and when it next changes. Adding `--at`
+evaluates the schedule at a fixed moment instead of now, so this output is
+reproducible. The example policy blocks the laptop on weekday mornings and
+every device overnight:
+
+```text
+$ .build/debug/tidegatectl status --client laptop --policy ../shared/example-policy.json --at 2026-12-14T10:30:00-05:00
+laptop: block_all
+  changes in 1h 30m
+
+$ .build/debug/tidegatectl status --client laptop --policy ../shared/example-policy.json --at 2026-12-14T14:00:00-05:00
+laptop: allow
+  changes in 7h
+```
+
+From the repository root, the Python router implementation answers the same
+questions:
+
+```bash
 cd box
 python3 -m tidegate --policy ../shared/example-policy.json validate
 python3 -m tidegate --policy ../shared/example-policy.json rules --mode block_all
-cd ..
 ```
 
-To watch the box layer actually block packets, run two Linux containers; it
-takes about ninety seconds. You need two Homebrew tools, and a small Linux VM
-(colima) uses 2 GB of memory while it runs. The blocking happens inside that
-VM, never on your Mac's own network:
-
-```bash
-brew install colima docker && colima start --cpu 2 --memory 2 --vm-type=vz
-box/ops/verify-in-containers.sh
-colima stop          # when you are done: frees the memory
-```
+Commands that apply rules, spend an unlock, install, or clear enforcement
+change nothing unless `--commit` is added. Without it they run the same checks
+and print what they would do.
 
 ## Installing
 
-**Your schedule.** One JSON file describes your devices, when each is
-blocked, and what an unlock costs; both layers read it. Start from
-[`shared/example-policy.json`](shared/example-policy.json).
-[`docs/policy.md`](docs/policy.md) explains every field. Check each edit with
-`validate` before installing it.
+Do not make the first privileged installation on a machine or network you
+depend on.
 
-**Mac:** read [`docs/03-installing-safely.md`](docs/03-installing-safely.md),
-§0 first.
+- **Mac:** start with [Installing safely](docs/03-installing-safely.md). It
+  uses a disposable VM, a timed trial that removes itself, and a recovery card
+  to print before testing.
+- **Router:** follow [Setting up the box](docs/06-setting-up-the-box.md). It
+  covers supported OpenWrt/Debian environments, network topology, dry runs,
+  and recovery.
+- **Policy:** begin with
+  [`shared/example-policy.json`](shared/example-policy.json), then use the
+  [policy reference](docs/policy.md) for every field.
 
-- Requirements: macOS 14 or newer, and a Swift 6 toolchain.
-- Install it in stages: a VM (Apple Silicon), then a spare disk, then your
-  Mac.
-- Always install with `--trial`, which takes the block off by itself at a
-  deadline.
-- Make your daily account a standard user. The cost: unlocking, and the
-  recovery card, then need the admin password
-  ([§0](docs/03-installing-safely.md#0-read-this-paragraph-first)).
+## Repository guide
 
-**Box:** read [`docs/06-setting-up-the-box.md`](docs/06-setting-up-the-box.md),
-which goes from a GL.iNet router to a working install.
+| Path | Purpose |
+|---|---|
+| [`box/`](box/) | Python router service, Linux firewall generation, installers, status page, and tests |
+| [`macos/`](macos/) | Swift policy engine, macOS firewall generation, daemon/CLI, installers, and tests |
+| [`shared/conformance/`](shared/conformance/) | The behavior contract exercised by both implementations |
+| [`docs/`](docs/README.md) | Architecture, research, policy, installation, verification, and roadmap |
+| [`check-all.sh`](check-all.sh) | One entry point for tests, parity, fuzzing, containers, and mutations |
 
-- Requirements: upstream OpenWrt 25.12.6 or later (not GL.iNet's own
-  firmware), or a Debian machine already set up as a router. Python 3.11+.
-- It only works if your devices have no other way out. Turn off your ISP
-  router's Wi-Fi, or change its password to one you don't know.
-- It blocks every device its policy names, so tell anyone who shares the
-  network.
-- Commands that change anything only say what they would do until you add
-  `--commit`.
+For the safest place to start reading or contributing, see the
+[documentation index](docs/README.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
-**If it cuts you off:**
-
-- **Mac:** follow [the recovery card](docs/03-installing-safely.md#5-the-recovery-card).
-  Print it before installing: you cannot read it on a blocked Mac.
-- **Box:** see [If the box strands you offline](box/README.md#if-the-box-strands-you-offline).
-
-## Working on it
+## Development checks
 
 ```bash
-./check-all.sh                  # every test, static check and parity sweep, ~1 min
-./check-all.sh --containers     # plus real nftables in Linux containers
-./check-all.sh --mutations      # plus the mutation check, ~20 min
+./check-all.sh                  # tests, parity, parser fuzzing, docs, shell checks
+./check-all.sh --containers     # also run real nftables and init-system proofs
+./check-all.sh --mutations      # also introduce every registered defect
 ```
 
-GitHub runs the same checks on every push and pull request:
+GitHub Actions runs the normal suite on macOS, the router and container suites
+on ARM Linux, and the mutation suite on its scheduled workflow. Report a
+possible bypass privately as described in [SECURITY.md](SECURITY.md).
 
-- `check-all.sh` on macOS;
-- on ARM Linux, the box tests (Python 3.11 and 3.13) and both container
-  proofs;
-- the mutation check, weekly.
+## Roadmap
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before sending a change. To report a
-way around the block privately, see [SECURITY.md](SECURITY.md).
-
-## Where things are
-
-```
-docs/policy.md     the schedule file, every field
-docs/01-…          research: what each platform allows, with sources
-docs/02-…          the design, the threat model, and its history
-docs/03-…          installing the Mac layer without stranding yourself
-docs/04-…          the iPhone layer's entitlement request (not started)
-docs/05-roadmap.md what is true now, what matters next, decision log
-docs/06-…          setting up the box on a router
-macos/             Layer 1: tidegatectl (Swift), installer, uninstaller
-box/               Layer 0: the box (Python), service files, test harnesses
-shared/            the example policy, and the fixtures both layers obey
-check-all.sh       every check in one command
-CLAUDE.md          instructions for the AI assistant that helps build this
-```
+The next evidence milestone is the privileged Mac VM proof, followed by a
+physical-router trial. A macOS menu bar app for one-click pausing is in
+development; it is not part of this release, and the command-line tools above
+remain the way to exercise the engine. Priorities and the reasoning behind
+their order are in the [roadmap](docs/05-roadmap.md).
 
 ## License
 
-MIT — see [LICENSE](LICENSE). It comes with no warranty, which matters more
-than usual for software whose job is to cut off your internet: read
-[docs/03](docs/03-installing-safely.md) before installing it anywhere you
-depend on.
+MIT — see [LICENSE](LICENSE). Tidegate comes with no warranty, which matters
+more than usual for software whose purpose is to interrupt network access.

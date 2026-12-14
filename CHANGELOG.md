@@ -8,7 +8,8 @@ will be listed here.
 
 The first public release: a router box (Layer 0) and a Mac agent (Layer 1)
 that enforce one weekly schedule, with an unlock that costs time on both. The
-design, and why it is built this way: [README](README.md#design).
+design, and why it is built this way:
+[`docs/02-architecture-and-plan.md`](docs/02-architecture-and-plan.md).
 
 ### What's in it
 
