@@ -62,8 +62,30 @@ deliberate action whose cost is understood and, where possible, recorded.
 ### One policy, two enforcement layers
 
 A JSON policy names devices, weekly blocking windows, permitted destinations,
-and the unlock rules. The Python router implementation and the Swift Mac
-implementation parse that policy independently.
+and the unlock rules. This one blocks a laptop on weekday mornings:
+
+```json
+{
+  "version": 1,
+  "timezone": "America/New_York",
+  "clients": {
+    "laptop": { "label": "MacBook", "mac": "11:22:33:44:55:66" }
+  },
+  "windows": [
+    { "name": "deep work", "mode": "block_all", "days": ["weekdays"],
+      "start": "09:00", "end": "12:00", "clients": ["laptop"] }
+  ],
+  "lock": {
+    "unlock_delay_minutes": 15,
+    "confirm_window_minutes": 5,
+    "unlock_duration_minutes": 30,
+    "emergency_allowance": 5
+  }
+}
+```
+
+The Python router implementation and the Swift Mac implementation parse that
+policy independently. Each keeps its own append-only ledger of events.
 
 ```mermaid
 flowchart LR
@@ -72,8 +94,8 @@ flowchart LR
     P --> M[Mac service<br/>Swift]
     B --> N[Linux nftables<br/>filters traffic through the router]
     M --> F[macOS pf<br/>filters traffic from the Mac]
-    B --> L[Append-only event ledger]
-    M --> L
+    B --> BL[Router's event ledger]
+    M --> ML[Mac's event ledger]
 ```
 
 `nftables` and `pf` are kernel-level firewalls. Tidegate generates a small set
@@ -106,9 +128,9 @@ mode.
 
 ### Unlocking costs time
 
-The default example policy uses a 15-minute wait, a 5-minute confirmation
-window, a 30-minute unlock, and five emergency unlocks. All four values are
-policy settings.
+With the `lock` settings above, an early unlock means a 15-minute wait, then
+a 5-minute window to confirm, for 30 minutes of access. Five emergency unlocks
+skip the wait, and they are five for the lifetime of the install, not per day.
 
 ```mermaid
 stateDiagram-v2
@@ -154,9 +176,9 @@ detected, narrowed, accepted, or still open. Examples:
 |---|---|
 | Set the clock forward to finish an unlock wait | The wait uses a clock that cannot be set |
 | Reboot during a wait or temporary unlock | The wait restarts; the unlock ends |
-| Delete the lock state to refill emergency unlocks | The append-only ledger sets the minimum count and the deletion is reported |
+| Delete the file that counts emergency unlocks, to get them back | The append-only ledger sets the minimum count and the deletion is reported |
 | Install a weaker schedule during a block | Refused unless forced; a forced change is recorded |
-| Delete the router's live firewall table | The service restores it on the next tick and records the event |
+| Delete the router's live firewall rules | The service reloads them at its next check, within 30 seconds, and records the event |
 | Leave the controlled network or use administrator/root access | Accepted limitation; documented rather than presented as solved |
 
 Accepted weaknesses are tagged `BYPASS:` in the source so they remain easy to
@@ -316,7 +338,8 @@ The next evidence milestone is the privileged Mac VM proof, followed by a
 physical-router trial. A macOS menu bar app for one-click pausing is in
 development; it is not part of this release, and the command-line tools above
 remain the way to exercise the engine. Priorities and the reasoning behind
-their order are in the [roadmap](docs/05-roadmap.md).
+their order are in the [roadmap](docs/05-roadmap.md); released changes are in
+the [changelog](CHANGELOG.md).
 
 ## License
 
