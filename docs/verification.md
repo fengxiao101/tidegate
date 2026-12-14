@@ -16,8 +16,9 @@ record changes no runtime code
 **Toolchain:** Python 3.12.7 and Swift 6.4.2 for the suite and mutations;
 Docker 29.10.1 with Colima 0.10.3 for the container proofs
 
-The normal suite ran in a clean checkout of `0b49f60` (a separate
-`git worktree`), so uncommitted work elsewhere could not affect it. The container proofs ran from an unchanged temporary copy because macOS
+The normal suite and the mutation proof ran in a clean checkout of `0b49f60`
+(a separate `git worktree`), so uncommitted work elsewhere could not affect
+them. The container proofs ran from an unchanged temporary copy because macOS
 privacy controls prevented Colima from mounting the repository's Desktop
 directory; `box/` in that copy matched `0b49f60`, and the proof scripts were
 not modified.
@@ -136,10 +137,10 @@ and restores the file. A mutation is successful only when the suite fails for
 the introduced defect. Merely confirming that all 132 source anchors exist is
 not the same as running this proof.
 
-The 2026-12-14 run completed with `no surviving mutants`: all 132 registered
-mutations were caught by their relevant tests. None was missed or hung. The
-run used the isolated temporary source copy so its deliberate edits could not
-interfere with the working tree.
+On 2026-12-14 the proof ran twice, first from an isolated temporary copy and
+then as `./check-all.sh --mutations` in the clean checkout described above.
+Both runs caught all 132 registered mutations; none survived or hung. The
+deliberate edits happened only in those copies, never in the working tree.
 
 ## Mac proof boundary
 
