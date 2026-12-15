@@ -7,24 +7,94 @@
 **Internet only when you need it. A Mac that is closed to the internet the
 rest of the time.**
 
-Most of the day, a computer is connected to the internet whether or not
-anyone is using it. It is reachable from outside, and any background
-software can talk out, malware included. Tidegate's idea is a **gate**:
+A computer is normally connected to the internet all day and all night,
+whether or not anyone is using it. Any program on it can talk out, malware
+included. Tidegate is a **gate**:
 
-- **On:** the internet is open only to what needs it at that moment: the
-  app you are using, work you started, apps you use keeping themselves in
-  sync, and macOS's own essentials. Unknown software never gets a
-  connection, and nothing on the internet can connect in.
+- **On:** nothing on the internet can connect in. While you are at the Mac,
+  you use the internet as normal. While you are away, only what needs it
+  gets a connection: apps you use keeping themselves in sync, work you
+  started, and macOS's own essentials. A program you have never opened gets
+  nothing.
 - **Off:** completely normal internet.
 
 **The bar is that you notice no difference.** Pages load at the same speed,
 calls do not drop, messages still arrive, backups still run, and there are
 no prompts.
 
+## Why it matters
+
+**Attacks on Macs are rising.** Since late 2025 Microsoft has tracked
+campaigns of *infostealers* aimed at macOS: malware that takes saved
+passwords, browser logins, Keychain entries and cryptocurrency wallets
+([Microsoft, Feb 2026][ms-feb]). Moonlock, MacPaw's security lab, counted
+67% more new macOS backdoor variants in 2025 than in 2024, and 17% more
+stealers; it reports unique malicious macOS samples on VirusTotal up about
+40% in a year ([Moonlock, Jul 2026][moonlock]).
+
+**After the break-in, malware lives on the internet.** Microsoft's May 2026
+write-up of a Mac campaign shows the usual life of one
+([Microsoft, May 2026][ms-may]):
+
+1. **Get in.** Someone is tricked into pasting a command into Terminal. It
+   downloads the rest of the malware.
+2. **Steal.** The malware zips up passwords, files and wallets and uploads
+   them.
+3. **Stay.** It leaves a hidden background program that checks in with the
+   attacker's server on a timer and runs whatever commands come back.
+
+Steps 1 and 2 take a moment. Step 3 goes on for weeks, and every check-in
+is a connection out from a program the owner never opened. A stock Mac
+lets all of them through: macOS's built-in firewall deals with connections
+other computers start ([Apple][apple-fw]), not with what programs on the
+Mac send out.
+
+**Attackers work when nobody is watching.** In the 661 company break-ins
+Sophos's responders handled in a year, 88% of ransomware was set off
+outside business hours, and 79% of data theft happened then too
+([Sophos, 2026][sophos]). Intruders went unnoticed for a median of 14 days
+in the incidents Mandiant investigated in 2025 ([M-Trends 2026][mtrends]).
+
+Tidegate takes away what the attacker counts on:
+
+| The attacker counts on | With Tidegate on |
+|---|---|
+| A Mac online at night, at lunch, behind a locked screen | While you are away, a program you have never opened gets no connection. The hidden program from step 3 cannot check in or take orders |
+| Reaching the Mac from outside | Nothing on the internet can connect in. On Wi-Fi you have not marked as trusted, such as a café's, the other devices are kept out the same way |
+| Time to go unnoticed | Each morning a report lists which programs went online and where, and points out unknown ones that tried. It comes in a plain version for anyone and a technical one |
+| The hours you are at the Mac | **Strict**, an option, closes the gate while you work too, at the cost of a short pause each time an app reaches a new server |
+
+### What it does not do
+
+Tidegate narrows the door. It is not antivirus.
+
+- **Malware you run yourself can act in that moment.** If you are tricked
+  into running something, steps 1 and 2 can happen before Tidegate has any
+  say: with Strict off the gate is open while you are here, and even with
+  Strict on, what you start yourself counts as yours. What Tidegate takes
+  away is step 3: the hidden program gets nothing while you are away, and
+  nothing at all with Strict on.
+- **Malware inside something you trust gets that trust**: a trojaned app you
+  opened yourself, or code injected into one of your apps.
+- **Anything with administrator (root) access** can switch Tidegate off.
+- It does not judge websites, emails or scams.
+
+Every known gap, fixed or open, is listed in
+[`docs/09`](docs/09-open-gaps.md).
+
+[ms-feb]: https://www.microsoft.com/en-us/security/blog/2026/02/02/infostealers-without-borders-macos-python-stealers-and-platform-abuse/
+[ms-may]: https://www.microsoft.com/en-us/security/blog/2026/05/06/clickfix-campaign-uses-fake-macos-utilities-lures-deliver-infostealers/
+[moonlock]: https://moonlock.com/mid-2026-macos-threat-report
+[apple-fw]: https://support.apple.com/guide/mac-help/block-connections-to-your-mac-with-a-firewall-mh34041/mac
+[sophos]: https://www.sophos.com/en-us/press/press-releases/sophos-active-adversary-report-2026-identity-attacks-dominate-as-threat-groups-proliferate
+[mtrends]: https://cloud.google.com/blog/topics/threat-intelligence/m-trends-2026
+
+## How the gate works
+
 The design, with a check of everything a person might do on a Mac and what
 the gate does and does not protect against, is in
-[`docs/08-on-demand-gate.md`](docs/08-on-demand-gate.md). How it works, on
-macOS's own packet filter and with no Apple developer account:
+[`docs/08-on-demand-gate.md`](docs/08-on-demand-gate.md). It runs on macOS's
+own packet filter, with no Apple developer account:
 
 - **While you are here:** open. It opens on your first key press, before
   your click.
@@ -34,15 +104,20 @@ macOS's own packet filter and with no Apple developer account:
   - apps you use, work you started and macOS's essentials get just the
     server they asked for;
   - unknown programs get nothing.
+- **Strict** treats the time you are here like the time you are away, except
+  that the app in front of you gets what it asks for, if it is properly
+  signed.
 
-[The gate](docs/08-on-demand-gate.md) · [Where Tidegate came from](#where-tidegate-came-from) ·
-[Design](#design) · [Threat model](#threat-model) ·
-[Verified evidence](#what-is-verified) · [Installation](#installing)
+[Why it matters](#why-it-matters) · [The gate](docs/08-on-demand-gate.md) ·
+[Where Tidegate came from](#where-tidegate-came-from) · [Design](#design) ·
+[Threat model](#threat-model) · [Verified evidence](#what-is-verified) ·
+[Installation](#installing)
 
-Version 0.1 is a developer preview. What runs today is the engine underneath:
-a root service that loads and checks firewall rules, a menu bar app with
-one-click setup, and a router implementation. The gate is the next phase;
-see [What is verified](#what-is-verified).
+Version 0.1 is a developer preview. The gate, Strict and the daily report
+are built and pass their tests, but have not yet run as root, even in a
+VM; until they have, do not rely on them. What has run as root is the
+engine underneath: a root service that loads and checks firewall rules, and
+a menu bar app with one-click setup. See [What is verified](#what-is-verified).
 
 ## Where Tidegate came from
 

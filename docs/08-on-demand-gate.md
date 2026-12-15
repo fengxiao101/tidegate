@@ -226,7 +226,8 @@ on demand, even while I am here"**. It is the original idea's faucet (§14).
 
 While you are here, the gate stays closed too. Each new server opens the
 way it does while you are away (§6.2), with R3 added: the app in front of
-you gets what it asks for, whoever signed it. Also allowed:
+you gets what it asks for, if it is properly signed (unsigned code you
+started yourself passes as R4). Also allowed:
 - work you started (R4);
 - apps you use (R5);
 - macOS essentials (R6).
