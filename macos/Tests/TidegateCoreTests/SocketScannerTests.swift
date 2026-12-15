@@ -53,6 +53,24 @@ final class SocketScannerTests: XCTestCase {
         )
     }
 
+    /// G15: malware hands a connection to a trusted program but keeps a
+    /// copy. Any copy (a dup here; a copy in transit over a Unix socket sets
+    /// the same kernel flag, measured in docs/01 §23) makes it nobody's.
+    func testASharedConnectionHasNoOwner() throws {
+        let port = try pendingConnection()
+        let original = try XCTUnwrap(SocketScanner.sockets(of: getpid()).first { $0.localPort == port })
+        XCTAssertFalse(original.shared, "a connection only we hold is not shared")
+
+        let copy = dup(try XCTUnwrap(descriptors.last))
+        XCTAssertGreaterThanOrEqual(copy, 0)
+        descriptors.append(copy)
+        let mine = SocketScanner.sockets(of: getpid()).filter { $0.localPort == port }
+        XCTAssertTrue(mine.allSatisfy(\.shared), "the kernel marks every holder of a shared socket")
+        XCTAssertNil(SocketScanner.owner(transport: .tcp, localPort: port, remoteAddress: "10.255.255.1",
+                                         remotePort: 80, in: mine),
+                     "someone else holds a copy, so letting it through would let them through")
+    }
+
     func testAWrongRemoteAddressIsNotAMatch() throws {
         let port = try pendingConnection()
         XCTAssertNil(SocketScanner.owner(transport: .tcp, localPort: port, remoteAddress: "192.0.2.9",

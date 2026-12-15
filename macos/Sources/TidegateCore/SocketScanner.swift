@@ -26,6 +26,20 @@ public struct SocketEntry: Hashable, Sendable {
     /// TCP only: true while the first packet has not been answered, which
     /// is where a connection pf dropped waits.
     public let connecting: Bool
+    /// Something else holds this socket too: another process, a copy in
+    /// transit over a Unix socket, or a dup. The kernel's PROC_FP_SHARED.
+    public let shared: Bool
+
+    public init(pid: pid_t, transport: Transport, localPort: Int, remoteAddress: String?,
+                remotePort: Int, connecting: Bool, shared: Bool = false) {
+        self.pid = pid
+        self.transport = transport
+        self.localPort = localPort
+        self.remoteAddress = remoteAddress
+        self.remotePort = remotePort
+        self.connecting = connecting
+        self.shared = shared
+    }
 }
 
 public enum SocketScanner {
@@ -44,16 +58,23 @@ public enum SocketScanner {
     /// another address) and be credited to that app. A UDP socket that never
     /// called connect() is therefore never anyone's: its packets are refused
     /// while the gate is closed (QUIC then falls back to TCP).
-    /// BYPASS: a socket handed to a trusted program (fd inheritance across
-    /// exec) is that program's (docs/09, G15).
+    ///
+    /// A shared socket is nobody's either (G15, closed 2026-12-15): malware
+    /// could start a connection, hand it to a trusted program (inherited
+    /// across exec, or passed over a Unix socket) and keep a copy to use once
+    /// the gate opens for the trusted one. Keeping that copy is what marks
+    /// the socket shared. Measured 2026-12-15: none of 94 live connections
+    /// on a working Mac was shared (docs/01 §23).
     public static func owner(
         transport: SocketEntry.Transport, localPort: Int, remoteAddress: String, remotePort: Int,
         in entries: [SocketEntry]? = nil
     ) -> pid_t? {
-        let pids = Set((entries ?? all()).filter { entry in
+        let matches = (entries ?? all()).filter { entry in
             entry.transport == transport && entry.localPort == localPort
                 && entry.remoteAddress == remoteAddress && entry.remotePort == remotePort
-        }.map(\.pid))
+        }
+        guard !matches.contains(where: \.shared) else { return nil }
+        let pids = Set(matches.map(\.pid))
         return pids.count == 1 ? pids.first : nil
     }
 
@@ -88,20 +109,22 @@ public enum SocketScanner {
         guard proc_pidfdinfo(pid, fd, PROC_PIDFDSOCKETINFO, &info, size) == size else { return nil }
         let socket = info.psi
         guard socket.soi_family == AF_INET || socket.soi_family == AF_INET6 else { return nil }
+        let shared = info.pfi.fi_status & UInt32(PROC_FP_SHARED) != 0
 
         switch Int(socket.soi_kind) {
         case SOCKINFO_TCP:
             let tcp = socket.soi_proto.pri_tcp
-            return make(pid, .tcp, tcp.tcpsi_ini, connecting: tcp.tcpsi_state == TSI_S_SYN_SENT)
+            return make(pid, .tcp, tcp.tcpsi_ini, connecting: tcp.tcpsi_state == TSI_S_SYN_SENT, shared: shared)
         case SOCKINFO_IN where socket.soi_protocol == IPPROTO_UDP:
-            return make(pid, .udp, socket.soi_proto.pri_in, connecting: false)
+            return make(pid, .udp, socket.soi_proto.pri_in, connecting: false, shared: shared)
         default:
             return nil
         }
     }
 
     private static func make(
-        _ pid: pid_t, _ transport: SocketEntry.Transport, _ inet: in_sockinfo, connecting: Bool
+        _ pid: pid_t, _ transport: SocketEntry.Transport, _ inet: in_sockinfo, connecting: Bool,
+        shared: Bool
     ) -> SocketEntry {
         // Ports are stored in network byte order inside an int.
         let remotePort = Int(UInt16(truncatingIfNeeded: inet.insi_fport).bigEndian)
@@ -110,7 +133,7 @@ public enum SocketScanner {
         return SocketEntry(
             pid: pid, transport: transport, localPort: localPort,
             remoteAddress: remotePort == 0 ? nil : remote,
-            remotePort: remotePort, connecting: connecting
+            remotePort: remotePort, connecting: connecting, shared: shared
         )
     }
 

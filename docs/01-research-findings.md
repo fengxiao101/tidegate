@@ -1150,3 +1150,24 @@ unless stated.
 - **Administrators:** `getgrouplist` for the account includes gid 80
   (`admin`) for an administrator, and not for others.
 
+## 23. Telling a handed-over connection from an owned one (2026-12-15)
+
+For gap G15: malware starts a connection, hands it to a trusted program and
+keeps a copy, so the gate credits the trusted program.
+
+- **The kernel's connection list (`net.inet.tcp.pcblist_n`) records who last
+  used each socket** (`so_last_pid`, set by `connect()`), but returns no
+  entries to a process without Apple's private
+  `com.apple.private.network.statistics` entitlement, which `netstat` has.
+  Measured on macOS 27.2: 89 connections counted, none listed. Not usable.
+- **libproc's per-socket file info marks a shared socket.** `fill_fileinfo`
+  sets `PROC_FP_SHARED` when the open file's reference count is above one
+  ([xnu `bsd/kern/proc_info.c`](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/proc_info.c),
+  read 2026-12-15). Measured with real sockets on macOS 27.2: a connection
+  only its process holds reads 0; with a copy in transit over a Unix socket,
+  1; once another process received it, 1; after that copy closed, 0; after
+  a `dup`, 1.
+- **Ordinary programs do not share connections:** of 94 connected or
+  connecting sockets across this user's processes (Chrome, Safari's helpers
+  and the rest), none was shared.
+- So keeping a copy, which the attack needs, is what marks the socket.

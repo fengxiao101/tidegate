@@ -128,6 +128,14 @@ will be listed here.
   `status.json` refuses a foreign Host (DNS rebinding); atomic writes use a
   unique temp name and fsync.
 
+### Security: open gaps closed after the review (2026-12-15)
+
+- **G15: a connection handed to a trusted program no longer counts as
+  that program's.** Malware could start a connection, pass it to a trusted
+  program and keep a copy to use once the gate opened. The kernel marks a
+  socket with a copy anywhere else as shared; a shared connection now
+  belongs to nobody and is refused.
+
 ### Fixed (found by the first root run in a VM, by a four-part audit, and by the gap register)
 
 - **While you were at the Mac, programs could look names up through any
