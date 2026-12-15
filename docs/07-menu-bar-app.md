@@ -270,8 +270,14 @@ Each slice should be usable and testable on its own:
    prompt. Uninstall and a visible recovery path are still terminal-only.
 5. **Locked sessions:** reuse the existing request/wait/confirm state machine.
 6. **Settings and schedules:** replace routine policy-file editing.
-7. **Diagnostics:** expose the useful parts of `doctor` in plain language with
-   an option to copy technical details.
+7. **Done (2026-12-15), root proof pending — diagnostics:** "Check
+   Tidegate…" in the menu lists, in plain words, whether Tidegate is set up,
+   whether the service is checking in, whether protection is confirmed, and
+   what changes it (watch week, Strict, remote access, open at login), with
+   Copy. Built from what the app can read without root
+   (`TidegateCore/Diagnostics.swift`, tested for jargon); `doctor` remains
+   the technical check. The same slice added **Open at Login** (switched on
+   by Set Up) and a notification when a timed pause ends by itself.
 
 The first release does not need router pairing, iPhone support, domain-only
 blocking, statistics, accounts, or cloud sync.

@@ -89,6 +89,8 @@ GATE_SETTINGS_SWIFT = ROOT / "macos/Sources/TidegateCore/GateSettings.swift"
 AUDIT_REPORT_SWIFT = ROOT / "macos/Sources/TidegateCore/AuditReport.swift"
 TRAFFIC_SWIFT = ROOT / "macos/Sources/TidegateCore/TrafficRecord.swift"
 CLOCK_WATCH_SWIFT = ROOT / "macos/Sources/TidegateCore/ClockWatch.swift"
+MENU_STATE_SWIFT = ROOT / "macos/Sources/TidegateCore/MenuState.swift"
+DIAGNOSTICS_SWIFT = ROOT / "macos/Sources/TidegateCore/Diagnostics.swift"
 DAEMON_TICK_SWIFT = ROOT / "macos/Sources/TidegateCore/DaemonTick.swift"
 STOPPED_SWIFT = ROOT / "macos/Sources/TidegateCore/StoppedPrograms.swift"
 
@@ -683,6 +685,17 @@ _TABLE = [
      "                && (entry.remoteAddress == nil || entry.remoteAddress == remoteAddress)", "full"),
     ("swift", SOCKETS_SWIFT, "review: a shared port names one of its holders",
      "        return pids.count == 1 ? pids.first : nil", "        return pids.first", "full"),
+    ("swift", DIAGNOSTICS_SWIFT, "M8: a report from the future proves the service alive",
+     "        guard age <= MenuState.staleAfter, age >= -MenuState.staleAfter else {",
+     "        guard age <= MenuState.staleAfter else {", "full"),
+    ("swift", DIAGNOSTICS_SWIFT, "M8: an unconfirmed gate reads as working",
+     "        case .gate where status.verified:", "        case .gate where status.verified || true:", "full"),
+    ("swift", DIAGNOSTICS_SWIFT, "M8: checks go on after the service went quiet",
+     "        guard service.result == .good, let status = inputs.status else { return checks }",
+     "        guard let status = inputs.status else { return checks }", "full"),
+    ("swift", MENU_STATE_SWIFT, "M8: an open-ended pause is announced as ending",
+     "        guard case .quickPause(let endsAt) = previous, endsAt != nil else { return false }",
+     "        guard case .quickPause = previous else { return false }", "full"),
     ("swift", TRAFFIC_SWIFT, "A9: a general tool's runner is never recorded",
      "            label.runBy = runBy(pid: pid)\n", "", "full"),
     ("swift", TRAFFIC_SWIFT, "A9: code passed with -lc is recorded as a script",

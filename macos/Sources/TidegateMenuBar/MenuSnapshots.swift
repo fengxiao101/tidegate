@@ -1,6 +1,7 @@
 // MenuSnapshots — debug builds only: render every menu state to a PNG.
 //
 //   swift run TidegateMenuBar --snapshot /some/dir
+//   swift run TidegateMenuBar --show-state 2f-on-stopped
 //
 // A menu bar window cannot be captured by most screenshot tools, and most
 // states need a root service to reach. This draws each one offscreen.
@@ -37,6 +38,12 @@ enum MenuSnapshots {
             }
             done.wait()
             exit(0)
+        }
+        // `--show-state NAME`: one state in an ordinary window, for checking
+        // what VoiceOver reads with an accessibility client (a menu bar
+        // window closes as soon as anything else is clicked).
+        if let flag = arguments.firstIndex(of: "--show-state"), arguments.indices.contains(flag + 1) {
+            MainActor.assumeIsolated { show(state: arguments[flag + 1]) }
         }
         guard let flag = arguments.firstIndex(of: "--snapshot"),
               arguments.indices.contains(flag + 1) else { return }
@@ -89,6 +96,46 @@ enum MenuSnapshots {
         save(ReportView().environmentObject(reports).frame(width: 720, height: 600)
                 .background(Color(nsColor: .windowBackgroundColor)),
              as: "9-daily-report", in: directory)
+        save(CheckView(checks: sampleChecks(), checkedAt: Date()).frame(width: 460)
+                .background(Color(nsColor: .windowBackgroundColor)),
+             as: "10-check", in: directory)
+    }
+
+    /// A gate the service cannot confirm, in its watch week, with remote
+    /// access on and no login item: every kind of result at once.
+    private static func sampleChecks() -> [DiagnosticCheck] {
+        let now = Date()
+        var settings = GateSettings(enabled: true)
+        settings.remoteAccess = true
+        settings.watchStarted = now
+        settings.watchUntil = now.addingTimeInterval(6 * 86400)
+        let status = ServiceStatus(
+            phase: .gate, effectiveMode: .blockAll, quickPauseActive: false, quickPauseEndsAt: nil,
+            requestID: nil, verified: false, detail: "its rules were found missing and put back",
+            updatedAt: now.addingTimeInterval(-4), gate: .init(open: true, trustedNetwork: true))
+        return Diagnostics.checks(.init(installed: true, status: status, settings: settings,
+                                        loginItem: .off, now: now))
+    }
+
+    @MainActor
+    private static func show(state name: String) -> Never {
+        guard let state = states.first(where: { $0.0 == name })?.1 else {
+            print("unknown state; one of: \(states.map(\.0).joined(separator: ", "))")
+            exit(2)
+        }
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
+        let model = MenuBarModel(showing: state, stopped: name == "2f-on-stopped" ? sampleStopped(wouldHave: false) : [])
+        let host = NSHostingView(rootView: TidegateMenu().environmentObject(model).environmentObject(model.reports))
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.title = "Tidegate menu: \(name)"
+        window.contentView = host
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        app.activate()
+        app.run()
+        exit(0)
     }
 
     /// One signed helper and one unsigned agent: the two kinds of row.

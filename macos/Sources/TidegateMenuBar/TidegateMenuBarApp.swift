@@ -96,6 +96,9 @@ final class MenuBarModel: ObservableObject {
     @Published private(set) var remoteAccess = false
     /// "Stopped recently", as the service last sent it.
     @Published private(set) var stopped: [StoppedProgram] = []
+    /// Open at Login, as macOS last reported it (CheckWindow.swift).
+    @Published private(set) var loginItem: Diagnostics.LoginItem = .off
+    private let checkWindow = CheckWindow()
 
     private let client = ControlClient()
     /// The daily traffic report (DailyReport.swift).
@@ -103,6 +106,7 @@ final class MenuBarModel: ObservableObject {
     private var ticks = 0
     private var reporter: UserReporter?
     private var status: ServiceStatus?
+    private var statusError: String?
     private var unconfirmed: UnconfirmedRequest?
     private var timer: AnyCancellable?
     /// A fixed picture (debug snapshots): never asks the service.
@@ -122,6 +126,7 @@ final class MenuBarModel: ObservableObject {
     init() {
         reports = DailyReports(client: client)
         reports.listenForClicks()
+        loginItem = LoginItem.state
         refresh()
         reporter = UserReporter(client: client)
         reporter?.start()
@@ -148,9 +153,11 @@ final class MenuBarModel: ObservableObject {
         watchUntil = settings.watching(at: Date()) ? settings.watchUntil : nil
         let loaded = ServiceStatus.load()
         status = loaded.status
+        statusError = loaded.error
         if let unconfirmed, status?.requestID == unconfirmed.id {
             self.unconfirmed = nil
         }
+        let previous = state
         state = MenuState.derive(
             status: status,
             readError: loaded.error,
@@ -158,6 +165,37 @@ final class MenuBarModel: ObservableObject {
             pending: unconfirmed,
             now: Date()
         )
+        if MenuState.pauseEndedOnItsOwn(from: previous, to: state) { announcePauseEnded() }
+    }
+
+    /// The person may have walked away expecting to stay offline.
+    private func announcePauseEnded() {
+        let body: String
+        switch state {
+        case .protected: body = "Your pause is over. The internet is back, and Tidegate is protecting this Mac."
+        case .scheduledOrLocked: body = "Your pause is over, but a schedule is still blocking the internet."
+        default: body = "Your pause is over. The internet is back on."
+        }
+        DailyReports.post(title: "Internet pause ended", body: body, identifier: "pause-ended-\(UUID().uuidString)")
+    }
+
+    func setOpensAtLogin(_ on: Bool) {
+        if let failure = LoginItem.set(on) {
+            loginItem = .failed(failure)
+        } else {
+            loginItem = LoginItem.state
+        }
+    }
+
+    /// "Check Tidegate…": what Diagnostics makes of what this app can see.
+    func showCheck() {
+        refresh()
+        loginItem = LoginItem.state
+        let inputs = Diagnostics.Inputs(
+            installed: FileManager.default.fileExists(atPath: InstallPaths.plist),
+            status: status, statusError: statusError, settings: GateSettings.load(),
+            needsPairing: needsPairing, loginItem: loginItem, now: Date())
+        checkWindow.show(Diagnostics.checks(inputs))
     }
 
     func pause() {
@@ -344,6 +382,11 @@ final class MenuBarModel: ObservableObject {
                 self.adminRunning = nil
                 self.adminFailure = failure
                 self.refresh()
+                // Set Up is the person asking to be protected, and the menu
+                // reports calls and the app in front: keep it running.
+                if action == .setUp, failure == nil, self.loginItem == .off {
+                    self.setOpensAtLogin(true)
+                }
             }
         }
     }
@@ -484,6 +527,17 @@ struct TidegateMenu: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Divider()
+            HStack {
+                Toggle("Open at Login", isOn: Binding(get: { model.loginItem == .on },
+                                                      set: { model.setOpensAtLogin($0) }))
+                    .toggleStyle(.checkbox)
+                    .font(.caption)
+                Spacer()
+                Button("Check Tidegate…", action: model.showCheck)
+                    .buttonStyle(.plain)
+                    .font(.caption)
+                    .help("Whether Tidegate is working, in plain words")
+            }
             HStack {
                 if model.state.canUninstall {
                     Button(model.adminRunning == .uninstall ? "Uninstalling…" : "Uninstall…",
@@ -687,6 +741,7 @@ private struct StoppedRow: View {
             Spacer()
             if program.vouched {
                 Button("Allow") { model.allow(program) }
+                    .accessibilityLabel("Allow \(program.name)")
             }
             Button {
                 model.keepBlocked(program)
@@ -694,6 +749,8 @@ private struct StoppedRow: View {
                 Image(systemName: "xmark")
             }
             .help("Keep blocked and remove from this list")
+            // The icon alone reads as "x mark" to VoiceOver.
+            .accessibilityLabel("Keep \(program.name) blocked")
         }
         .controlSize(.small)
     }
@@ -730,7 +787,9 @@ private struct ReportRow: View {
                 Spacer()
                 if reports.loading { ProgressView().controlSize(.small) }
                 Button("Yesterday") { reports.show(day: Self.day(offset: -1)) }
+                    .accessibilityLabel("Show yesterday's report")
                 Button("Today so far") { reports.show(day: Self.day(offset: 0)) }
+                    .accessibilityLabel("Show today's report so far")
             }
             .controlSize(.small)
             .disabled(reports.loading)

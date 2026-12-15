@@ -44,6 +44,17 @@ public enum MenuState: Equatable, Sendable {
     /// interval); three missed ticks is a dead or stuck service.
     public static let staleAfter: TimeInterval = 90
 
+    /// A timed pause that ended by itself, which the menu announces: the
+    /// person may have walked away expecting to stay offline. A pause they
+    /// lifted passes through `.resuming` first, so it is not announced.
+    public static func pauseEndedOnItsOwn(from previous: MenuState, to current: MenuState) -> Bool {
+        guard case .quickPause(let endsAt) = previous, endsAt != nil else { return false }
+        switch current {
+        case .available, .protected, .scheduledOrLocked: return true
+        default: return false
+        }
+    }
+
     /// `installed`: the daemon's plist exists. With no status file that
     /// means an older install or a dead service, not a fresh Mac, and Set Up
     /// would overwrite it.

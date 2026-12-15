@@ -159,19 +159,26 @@ final class DailyReports: NSObject, ObservableObject, UNUserNotificationCenterDe
     // MARK: notification
 
     private func notify(_ delivered: DeliveredReport) {
+        // The headline is AuditReport's, never the AI's: a program's name in
+        // the record must not be able to write "all clear" here.
+        let body = ([delivered.report.headline] + [delivered.report.firstToCheck].compactMap { $0 })
+            .joined(separator: " ")
+        Self.post(title: "Tidegate daily report", subtitle: delivered.report.day, body: body,
+                  identifier: Self.notificationPrefix + delivered.report.day)
+    }
+
+    /// One notification, asking permission the first time. Refused: nothing
+    /// happens, and the menu still shows everything a notification would.
+    static func post(title: String, subtitle: String = "", body: String, identifier: String) {
+        // A bare executable (swift run) has no bundle to notify from.
         guard Bundle.main.bundleIdentifier != nil else { return }
         let center = UNUserNotificationCenter.current()
         let content = UNMutableNotificationContent()
-        content.title = "Tidegate daily report"
-        content.subtitle = delivered.report.day
-        // The headline is AuditReport's, never the AI's: a program's name in
-        // the record must not be able to write "all clear" here.
-        content.body = ([delivered.report.headline] + [delivered.report.firstToCheck].compactMap { $0 })
-            .joined(separator: " ")
-        let request = UNNotificationRequest(identifier: Self.notificationPrefix + delivered.report.day,
-                                            content: content, trigger: nil)
+        content.title = title
+        content.subtitle = subtitle
+        content.body = body
+        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         Task {
-            // Refused: the menu still offers the report.
             guard (try? await center.requestAuthorization(options: [.alert])) == true else { return }
             try? await center.add(request)
         }
