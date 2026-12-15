@@ -928,8 +928,11 @@ _TABLE = [
      "        if case .developer(let team, _) = signer, wellKnownTeams[team] != nil { return true }",
      "        if case .developer(let team, _) = signer, wellKnownTeams[team] == team { return true }", "full"),
     ("swift", CONTROL_SWIFT, "allow: unsigned code can be allowed from the menu",
-     '        guard entry.vouched, !entry.family.hasPrefix("unvouched:") else {',
+     '        guard entry.allowable, entry.family.hasPrefix("team:") else {',
      "        guard true else {", "full"),
+    ("swift", STOPPED_SWIFT, "allow: Apple's general tools (curl) are offered Allow",
+     "        case .apple(let id), .unvouched(let id): identifier = id",
+     "        case .apple(let id): identifier = id; allowable = true\n        case .unvouched(let id): identifier = id", "full"),
     ("swift", CONTROL_SWIFT, "allow: any name the menu sends can be allowed",
      "        guard let entry = stopped.entry(family: family) else {",
      '        guard let entry = stopped.entry(family: family) ?? StoppedProgram(family: family, name: family, '

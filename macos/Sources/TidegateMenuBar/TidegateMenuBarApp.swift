@@ -739,7 +739,7 @@ private struct StoppedRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
-            if program.vouched {
+            if program.allowable {
                 Button("Allow") { model.allow(program) }
                     .accessibilityLabel("Allow \(program.name)")
             }
@@ -758,7 +758,14 @@ private struct StoppedRow: View {
     private var detail: String {
         let times = program.count == 1 ? "once" : "\(program.count) times"
         let when = program.last.formatted(date: .omitted, time: .shortened)
-        let signed = program.vouched ? program.identifier : "unsigned: stays blocked"
+        let signed: String
+        if program.allowable {
+            signed = program.identifier
+        } else if program.family.hasPrefix("apple:") {
+            signed = "a tool built into macOS: stays blocked"
+        } else {
+            signed = "unsigned: stays blocked"
+        }
         return "\(signed) · \(times), last \(when)"
     }
 }

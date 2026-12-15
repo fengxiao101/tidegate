@@ -12,7 +12,8 @@
 # Tidegate menu app running: it tells the daemon Terminal is in front, which
 # is what makes this script's own downloads "work you started".
 #
-# Covers docs/09 E1, G1 (part), G10, A1 (part). Writes its log, and copies the service
+# Covers docs/09 E1, G1 (part), G10, A1 (part), W1 (part: the watch week,
+# Stopped recently, remote access and DHCP tables; VMs need a VM inside the VM). Writes its log, and copies the service
 # logs, beside itself.
 #
 # WATCH OUT: cuts this VM's internet for a few minutes. Refuses to run on real
@@ -32,6 +33,7 @@ PUBLIC_IP=1.1.1.1      # by address, so a DNS answer cannot mask a block
 PUBLIC_HOST=www.apple.com
 PROBE_URL=https://example.com
 JOB=app.tidegate.prooftest   # a launchd job: how malware runs, not from you
+STOPPED=/var/db/tidegate/stopped.json
 
 [[ "$(sysctl -n kern.hv_vmm_present 2>/dev/null)" == 1 ]] \
     || { echo "refusing: this is not a virtual machine" >&2; exit 2; }
@@ -53,6 +55,28 @@ localhost_up() { curl -s --max-time 3 "http://127.0.0.1:$LOCAL_PORT" | grep -q o
 gateway()      { route -n get default 2>/dev/null | awk '/gateway/ {print $2}'; }
 lan_up()       { ping -c 1 -t 3 "$(gateway)"; }
 has_address()  { [[ -n "$(ipconfig getifaddr en0)" ]]; }
+pf_table()     { pfctl -a tidegate -t "$1" -T show 2>/dev/null; }
+
+# stopped_field NAME KEY: KEY of the entry named NAME in Stopped recently.
+stopped_field() {
+    local i=0 name
+    while name="$(plutil -extract "$i.name" raw -o - "$STOPPED" 2>/dev/null)"; do
+        [[ "$name" == "$1" ]] && { plutil -extract "$i.$2" raw -o - "$STOPPED"; return; }
+        i=$((i + 1))
+    done
+    return 1
+}
+
+# launchd_fetch TOOL...: run a download as a launchd job (how malware runs,
+# not you) and print "ok" if it connected.
+launchd_fetch() {
+    rm -f /var/tmp/tidegate-prooftest.out
+    launchctl submit -l "$JOB" -o /var/tmp/tidegate-prooftest.out -- \
+        /bin/sh -c "$* >/dev/null 2>&1 && echo ok"
+    sleep 15
+    launchctl remove "$JOB" 2>/dev/null
+    cat /var/tmp/tidegate-prooftest.out 2>/dev/null
+}
 
 wait_for() {   # wait_for "plutil-path" value seconds: prints seconds taken
     local key="$1" value="$2" limit="${3:-10}" start=$SECONDS
@@ -72,6 +96,8 @@ SERVER=$!
 cleanup() {
     kill $SERVER 2>/dev/null
     launchctl remove "$JOB" 2>/dev/null
+    "$CTL" gate watch 0 --commit >/dev/null 2>&1
+    "$CTL" gate remote off --commit >/dev/null 2>&1
     "$CTL" pause off --commit >/dev/null 2>&1
     "$CTL" gate away 0 --commit >/dev/null 2>&1
     "$CTL" gate off --commit >/dev/null 2>&1
@@ -154,6 +180,43 @@ grep -q '"curl"' "$REPORT" && pass "the report names curl as a program that conn
 grep -Eq 'Outbound: [0-9]+ allowed, [1-9][0-9]* refused' "$REPORT" && pass "the report counts refused connections"     || fail "the report counts refused connections"
 grep -q "NOT SEEN:" "$REPORT" && pass "the report says what it cannot see"     || fail "the report says what it cannot see"
 say "   technical report saved: $REPORT"
+
+say "== 7. Stopped recently and the watch week (docs/08 §6.7)"
+[[ "$(stopped_field curl wouldHave)" == false ]] \
+    && pass "Stopped recently lists the launchd job's curl as stopped" \
+    || fail "Stopped recently lists the launchd job's curl as stopped"
+[[ "$(stopped_field curl allowable)" == false ]] \
+    && pass "curl, a tool built into macOS, is not offered Allow" \
+    || fail "curl, a tool built into macOS, is not offered Allow"
+"$CTL" gate watch 10 --commit >/dev/null
+"$CTL" gate away 5 --commit >/dev/null
+sleep 3
+wait_for gate.open true 10 >/dev/null && pass "open while away in the watch week" || fail "open while away in the watch week"
+[[ "$(launchd_fetch /usr/bin/nscurl -o /dev/null "$PROBE_URL")" == ok ]] \
+    && pass "a launchd job's download goes through while watching" \
+    || fail "a launchd job's download goes through while watching"
+noted=""
+for _ in $(seq 1 10); do noted="$(stopped_field nscurl wouldHave)" && break; sleep 1; done
+[[ "$noted" == true ]] && pass "and it is listed as would-have-stopped" \
+    || fail "and it is listed as would-have-stopped (got '${noted:-nothing}')"
+"$CTL" gate watch 0 --commit >/dev/null
+wait_for gate.open false 10 >/dev/null && pass "closed again once the watch ends, still away" \
+    || fail "closed again once the watch ends, still away"
+"$CTL" gate away 0 --commit >/dev/null
+wait_for gate.open true 10 >/dev/null || fail "open again when you are back"
+
+say "== 8. remote access and the lease's DHCP server (docs/08 §6.6)"
+"$CTL" gate remote on --commit >/dev/null
+sleep 4
+[[ -n "$(pf_table tidegate_remote)" ]] && pass "remote access on fills its table" || fail "remote access on fills its table"
+"$CTL" gate remote off --commit >/dev/null
+sleep 4
+[[ -z "$(pf_table tidegate_remote)" ]] && pass "remote access off empties it" || fail "remote access off empties it"
+server="$(ipconfig getoption en0 server_identifier)"
+pf_table tidegate_dhcp | grep -qF "$server" \
+    && pass "the lease's DHCP server ($server) is in its table" \
+    || fail "the lease's DHCP server (${server:-none}) is in its table"
+expect "the Mac kept its address" has_address
 
 cp /var/log/tidegate-setup.log /var/log/tidegate.log "$(dirname "$LOG")/" 2>/dev/null \
     || say "   could not copy the service logs beside $LOG"

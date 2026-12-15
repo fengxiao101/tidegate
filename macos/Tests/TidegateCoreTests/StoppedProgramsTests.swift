@@ -25,7 +25,7 @@ final class StoppedProgramsTests: XCTestCase {
         XCTAssertEqual(list.list.first?.count, 2)
         XCTAssertEqual(list.list.first?.lastServer, "203.0.113.5:80")
         XCTAssertEqual(list.list.first?.name, "Dropbox", "named as a person would")
-        XCTAssertEqual(list.list.first?.vouched, true)
+        XCTAssertEqual(list.list.first?.allowable, true)
     }
 
     func testARealRefusalOutranksAWatchNote() {
@@ -34,7 +34,16 @@ final class StoppedProgramsTests: XCTestCase {
         XCTAssertEqual(list.list.first?.wouldHave, true)
         list.note([outcome(agent, allowed: false)], wouldHave: false, now: start, pathOf: path)
         XCTAssertEqual(list.list.first?.wouldHave, false, "it was stopped for real now")
-        XCTAssertEqual(list.list.first?.vouched, false)
+        XCTAssertEqual(list.list.first?.allowable, false)
+    }
+
+    func testOnlyDevelopersProgramsCanBeAllowed() {
+        let list = StoppedPrograms(path: nil)
+        let curl = Signer.apple(identifier: "com.apple.curl")
+        list.note([outcome(curl, allowed: false), outcome(helper, allowed: false)], wouldHave: false,
+                  now: start, pathOf: path)
+        XCTAssertEqual(list.entry(family: curl.family)?.allowable, false, "Apple's general tools: how scripts live off the land")
+        XCTAssertEqual(list.entry(family: helper.family)?.allowable, true)
     }
 
     func testTheListIsCappedAndForgetsTheStale() {

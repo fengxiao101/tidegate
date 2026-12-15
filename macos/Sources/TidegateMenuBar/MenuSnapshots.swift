@@ -143,9 +143,9 @@ enum MenuSnapshots {
         let now = Date()
         return [
             StoppedProgram(family: "team:EXAMPLE123", name: "Backup Helper", identifier: "com.example.backup.helper",
-                           vouched: true, wouldHave: wouldHave, count: 14, last: now, lastServer: "203.0.113.5:443"),
+                           allowable: true, wouldHave: wouldHave, count: 14, last: now, lastServer: "203.0.113.5:443"),
             StoppedProgram(family: "unvouched:updater", name: "updater", identifier: "updater",
-                           vouched: false, wouldHave: wouldHave, count: 3,
+                           allowable: false, wouldHave: wouldHave, count: 3,
                            last: now.addingTimeInterval(-3600), lastServer: "198.51.100.7:8080"),
         ]
     }

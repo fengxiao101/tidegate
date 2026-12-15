@@ -339,11 +339,12 @@ public final class ControlHandler: NSObject, TidegateControl, @unchecked Sendabl
         guard let entry = stopped.entry(family: family) else {
             return reply("Tidegate has no record of stopping that program.")
         }
-        // Both: `vouched` is from the record, the prefix from the family
-        // itself, so a damaged file cannot allow unsigned code.
-        guard entry.vouched, !entry.family.hasPrefix("unvouched:") else {
-            return reply("\(entry.name) is not signed by a developer Apple knows, so Tidegate "
-                         + "cannot safely let it through. Run it from Terminal while you are here instead.")
+        // Both: `allowable` is from the record, the prefix from the family
+        // itself, so a damaged file cannot allow unsigned code or Apple's
+        // general tools (StoppedPrograms.swift says why).
+        guard entry.allowable, entry.family.hasPrefix("team:") else {
+            return reply("\(entry.name) is not an app from a known developer, so letting it through "
+                         + "would let any program use it. Run it from Terminal while you are here instead.")
         }
         // Saved first, kept second: an allow that did not reach the disk
         // must not be in force either.

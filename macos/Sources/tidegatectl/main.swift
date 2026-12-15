@@ -702,12 +702,12 @@ enum UnlockAction: String, CaseIterable {
 /// control exists (docs/08 §10 step 4), this root-only command is the way to
 /// turn it on and trust a network.
 func runGate(_ options: Options) throws -> Int32 {
-    let actions = ["status", "on", "off", "trust", "untrust", "away", "strict"]
-    let takesArgument = ["away", "strict"]
+    let actions = ["status", "on", "off", "trust", "untrust", "away", "strict", "watch", "remote"]
+    let takesArgument = ["away", "strict", "watch", "remote"]
     guard let action = options.paths.first, actions.contains(action),
           options.paths.count == (takesArgument.contains(action) ? 2 : 1) else {
         throw Failure("gate needs one action: \(actions.joined(separator: " | ")) "
-                      + "(away takes MINUTES, strict takes on|off)")
+                      + "(away and watch take MINUTES, strict and remote take on|off)")
     }
     var settings = GateSettings.load()
     let network = NetworkIdentity.current()
@@ -718,7 +718,11 @@ func runGate(_ options: Options) throws -> Int32 {
               + (settings.trusts(network) ? "trusted" : "not trusted"))
         print("trusted:      \(settings.trustedNetworks.count) network(s)")
         print("strict:       \(settings.strictWhilePresent ? "on (servers open on demand, even while you are here)" : "off")")
+        print("watching:     " + (settings.watching(at: Date()) ? "until \(settings.watchUntil.map { "\($0)" } ?? "?")" : "no"))
+        print("remote:       \(settings.remoteAccess ? "on (SSH and Screen Sharing from anywhere)" : "off")")
         return 0
+    // Not setEnabled: the CLI is the test interface, and a test of the gate
+    // must not be turned into a week of watching (docs/08 §6.7).
     case "on": settings.enabled = true
     case "off": settings.enabled = false
     case "away":
@@ -729,6 +733,15 @@ func runGate(_ options: Options) throws -> Int32 {
     case "strict":
         guard ["on", "off"].contains(options.paths[1]) else { throw Failure("gate strict takes on or off") }
         settings.strictWhilePresent = options.paths[1] == "on"
+    case "remote":
+        guard ["on", "off"].contains(options.paths[1]) else { throw Failure("gate remote takes on or off") }
+        settings.remoteAccess = options.paths[1] == "on"
+    case "watch":
+        // Minutes, for tests; the menu's watch is a week (GateSettings.watchSeconds).
+        guard let minutes = Double(options.paths[1]), minutes >= 0, minutes <= 7 * 24 * 60 else {
+            throw Failure("gate watch takes 0 to 10080 minutes (0 ends it)")
+        }
+        settings.watchUntil = minutes == 0 ? nil : Date().addingTimeInterval(minutes * 60)
     case "trust":
         guard let network else { throw Failure("no network Tidegate can recognise: is this Mac on a local network?") }
         settings.setTrust(true, for: network)

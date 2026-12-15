@@ -2,10 +2,14 @@
 // in the watch week, would have refused. The menu lists them under "Stopped
 // recently" (docs/08 §6.7), so a block is never silent, and offers Allow.
 //
-// Allow is the one way a person lets a program through: it adds a VOUCHED
-// program's family to the apps you use (R5), as bringing it to the front
-// would have. Unvouched code is never offered Allow. A signature is all
-// that tells it apart from malware, and one click must not undo that.
+// Allow is the one way a person lets a program through: it adds a
+// DEVELOPER-signed program's family to the apps you use (R5), as bringing it
+// to the front would have. Never offered for:
+//   - unsigned code: a signature is all that tells it apart from malware;
+//   - Apple's own programs: `curl`, `python3` and `osascript` are Apple-
+//     signed, and are how script malware lives off the land. Allowing one
+//     would let every program use it. Apple's apps are learned by using
+//     them, and macOS's services pass already (R6).
 //
 // WATCH OUT: the list grants nothing by itself. Only the daemon's Allow
 // (Control.swift, administrators only) does, and it looks the program up
@@ -21,8 +25,8 @@ public struct StoppedProgram: Codable, Equatable, Sendable {
     /// The app's signing identifier ("com.getdropbox.dropbox"); for
     /// unvouched code, only its own claim.
     public let identifier: String
-    /// Signed by Apple or a developer Apple can hold to account.
-    public let vouched: Bool
+    /// Signed by a developer (not Apple, not nobody): Allow is offered.
+    public let allowable: Bool
     /// Only noted, in the watch week: it was not actually stopped. False
     /// once it is stopped for real.
     public var wouldHave: Bool
@@ -31,12 +35,12 @@ public struct StoppedProgram: Codable, Equatable, Sendable {
     /// The latest server it asked for ("203.0.113.5:443"), as an example.
     public var lastServer: String
 
-    public init(family: String, name: String, identifier: String, vouched: Bool, wouldHave: Bool,
+    public init(family: String, name: String, identifier: String, allowable: Bool, wouldHave: Bool,
                 count: Int, last: Date, lastServer: String) {
         self.family = family
         self.name = name
         self.identifier = identifier
-        self.vouched = vouched
+        self.allowable = allowable
         self.wouldHave = wouldHave
         self.count = count
         self.last = last
@@ -103,12 +107,14 @@ public final class StoppedPrograms: @unchecked Sendable {
     static func entry(for app: Program, path: String, server: String, wouldHave: Bool,
                       at time: Date) -> StoppedProgram {
         let identifier: String
+        var allowable = false
         switch app.signer {
-        case .apple(let id), .developer(_, let id), .unvouched(let id): identifier = id
+        case .apple(let id), .unvouched(let id): identifier = id
+        case .developer(_, let id): identifier = id; allowable = true
         }
         return StoppedProgram(
             family: app.signer.family, name: ProgramLabel.displayName(path: path, fallback: identifier),
-            identifier: identifier, vouched: app.signer.isVouched, wouldHave: wouldHave,
+            identifier: identifier, allowable: allowable, wouldHave: wouldHave,
             count: 1, last: time, lastServer: server
         )
     }

@@ -26,7 +26,7 @@ private final class RecordingControl: NSObject, TidegateControl, @unchecked Send
     func setWatching(_ on: Bool, reply: @escaping @Sendable (String?) -> Void) { reply(nil) }
     func stoppedPrograms(reply: @escaping @Sendable (Data?, String?) -> Void) {
         let program = StoppedProgram(family: "team:G7HH3F8CAK", name: "Dropbox", identifier: "com.getdropbox.dropbox",
-                                     vouched: true, wouldHave: false, count: 2,
+                                     allowable: true, wouldHave: false, count: 2,
                                      last: Date(timeIntervalSince1970: 1_800_000_000), lastServer: "203.0.113.5:443")
         reply(try? ReportJSON.encoder().encode([program]), nil)
     }
@@ -495,14 +495,18 @@ extension ControlHandlerTests {
         XCTAssertTrue(subject.stopped.list.isEmpty, "off the list once allowed")
     }
 
-    func testUnsignedCodeAndUnlistedNamesCannotBeAllowed() {
+    func testUnsignedCodeAppleToolsAndUnlistedNamesCannotBeAllowed() {
         let agent = Signer.unvouched(identifier: "com.example.updater")
+        let curl = Signer.apple(identifier: "com.apple.curl")
         let subject = handler()
-        subject.stopped.note([stoppedOutcome(agent)], wouldHave: false, pathOf: { _ in nil })
+        subject.stopped.note([stoppedOutcome(agent), stoppedOutcome(curl)], wouldHave: false, pathOf: { _ in nil })
         XCTAssertNotNil(call { subject.allowProgram(agent.family, reply: $0) }, "a signature is all that tells it from malware")
+        XCTAssertNotNil(call { subject.allowProgram(curl.family, reply: $0) },
+                        "allowing curl would let every script use it: how malware lives off the land")
         XCTAssertNotNil(call { subject.allowProgram("team:ANYTHING", reply: $0) }, "only what the gate itself stopped")
         XCTAssertTrue(subject.knownApps.isEmpty)
         XCTAssertNil(call { subject.dismissProgram(agent.family, reply: $0) })
+        XCTAssertNil(call { subject.dismissProgram(curl.family, reply: $0) })
         XCTAssertTrue(subject.stopped.list.isEmpty, "keep blocked takes it off the list")
     }
 
