@@ -10,6 +10,8 @@
 // WATCH OUT: a wrong "deny" here is a visible breakage, which the product
 // forbids; a wrong "allow" is a hole. Change a rule only with its test.
 
+import Darwin
+
 /// Who signed a program, as far as the gate cares.
 public enum Signer: Hashable, Sendable {
     /// Apple's own code: platform binaries and Apple apps, by identifier.
@@ -48,10 +50,15 @@ public struct Program: Hashable, Sendable {
     /// running: a build, a download, an export. Worked out by whoever builds
     /// this value (process ancestry), not here.
     public let startedByUser: Bool
+    /// Apple-signed and installed in macOS's sealed system folders
+    /// (`Gate.systemServiceFolders`): a daemon or helper of macOS itself,
+    /// not a general tool like `curl` in /usr/bin.
+    public let isSystemService: Bool
 
-    public init(signer: Signer, startedByUser: Bool = false) {
+    public init(signer: Signer, startedByUser: Bool = false, isSystemService: Bool = false) {
         self.signer = signer
         self.startedByUser = startedByUser
+        self.isSystemService = isSystemService
     }
 }
 
@@ -68,10 +75,12 @@ public struct Flow: Sendable {
     /// The process doing the work, when it differs from `app`: WebKit for
     /// Safari. The same as `app` otherwise.
     public let process: Program
+    public let destination: Destination
 
-    public init(app: Program, process: Program? = nil) {
+    public init(app: Program, process: Program? = nil, destination: Destination = .internet) {
         self.app = app
         self.process = process ?? app
+        self.destination = destination
     }
 }
 
@@ -104,7 +113,7 @@ public struct GateContext: Sendable {
 public struct GateVerdict: Equatable, Sendable {
     public enum Reason: String, Sendable {
         // Allowed
-        case inUse, userStarted, knownApp, systemEssential
+        case inUse, userStarted, knownApp, systemEssential, appleService
         // Denied
         case unknownProgram, awayStrict
     }
@@ -136,6 +145,12 @@ public enum Gate {
         "com.apple.trustd",             // certificate revocation checks
     ]
 
+    /// Where macOS keeps its own programs. Both are on the sealed, read-only
+    /// system volume, so nothing can add a program there; with an Apple
+    /// signature as well, a program found there is part of macOS.
+    /// General tools (`curl`, `python3`, `osascript`) live in /usr/bin.
+    public static let systemServiceFolders = ["/System/Library/", "/usr/libexec/"]
+
     /// Learn an app the user brought to the front (R5's list). Unvouched
     /// code is never remembered: it works while in front, never behind.
     public static func remember(_ frontmost: Signer, in known: inout Set<String>) {
@@ -148,6 +163,15 @@ public enum Gate {
         let app = flow.app, process = flow.process
         if case .apple(let identifier) = process.signer, context.essentials.contains(identifier) {
             return .allow(.systemEssential)
+        }
+        // macOS's own services may reach Apple's network (G14, 2026-12-15):
+        // iCloud, Messages and push keep working while you are away. Until
+        // then 17.0.0.0/8 was open to every program, malware's iCloud
+        // uploads included.
+        // BYPASS: a system service can still be asked to fetch from Apple's
+        // network for another program, as with nsurlsessiond (G7).
+        if flow.destination == .appleNetwork, case .apple = process.signer, process.isSystemService {
+            return .allow(.appleService)
         }
         // What you are looking at must work. Only Strict asks this (present
         // and not Strict is fully open), and there a signature is required:
@@ -166,5 +190,48 @@ public enum Gate {
             return .allow(.knownApp)
         }
         return .deny(.unknownProgram)
+    }
+}
+
+/// Where a connection goes, in the gate's terms.
+public enum Destination: Sendable {
+    case loopback
+    /// 169.254/16, fe80::/10: cannot leave the local link.
+    case linkLocal
+    /// Private ranges: printers, NAS, the router, other devices.
+    case localNetwork
+    /// Apple's own address blocks: 17.0.0.0/8, and 2620:149::/32 for IPv6
+    /// (an ARIN allocation to Apple, announced by its AS714; docs/01 §24).
+    /// Push, iCloud, time, Find My. Apple also serves from CDNs outside
+    /// them, which this does not cover.
+    case appleNetwork
+    case internet
+}
+
+public extension Destination {
+    /// Where an address points, in the gate's terms.
+    static func of(_ address: String) -> Destination {
+        var v4 = in_addr()
+        if inet_pton(AF_INET, address, &v4) == 1 {
+            let b = withUnsafeBytes(of: v4.s_addr) { Array($0) }  // network order
+            switch (b[0], b[1]) {
+            case (127, _): return .loopback
+            case (169, 254): return .linkLocal
+            case (10, _), (192, 168): return .localNetwork
+            case (172, 16...31): return .localNetwork
+            case (17, _): return .appleNetwork
+            default: return .internet
+            }
+        }
+        var v6 = in6_addr()
+        if inet_pton(AF_INET6, address, &v6) == 1 {
+            let b = withUnsafeBytes(of: v6) { Array($0) }
+            if b.prefix(15).allSatisfy({ $0 == 0 }) && b[15] == 1 { return .loopback }
+            if b[0] == 0xfe && b[1] & 0xc0 == 0x80 { return .linkLocal }
+            if b[0] & 0xfe == 0xfc { return .localNetwork }   // fc00::/7
+            if b[0...3] == [0x26, 0x20, 0x01, 0x49] { return .appleNetwork }   // 2620:149::/32
+            return .internet
+        }
+        return .internet
     }
 }

@@ -70,13 +70,15 @@ public enum ProcessAttribution {
         awaySince: Date? = nil,
         signer: (pid_t) -> Signer? = CodeIdentity.signer(pid:),
         ancestry: (pid_t) -> [pid_t] = { ProcessFacts.ancestry(of: $0) },
-        startTime: (pid_t) -> Date? = ProcessFacts.startTime(of:)
+        startTime: (pid_t) -> Date? = ProcessFacts.startTime(of:),
+        path: (pid_t) -> String? = ProcessFacts.path(of:)
     ) -> Program? {
         guard let own = signer(pid) else { return nil }
+        let isSystemService = isSystemService(own, path: path(pid))
         if let awaySince {
             // Unknown start time: not provably yours.
             guard let started = startTime(pid), started < awaySince else {
-                return Program(signer: own, startedByUser: false)
+                return Program(signer: own, startedByUser: false, isSystemService: isSystemService)
             }
         }
         let ancestors = ancestry(pid).dropFirst()
@@ -86,7 +88,14 @@ public enum ProcessAttribution {
             guard let ancestorSigner = signer(ancestor), ancestorSigner.isVouched else { return false }
             return knownApps.contains(ancestorSigner.family)
         }
-        return Program(signer: own, startedByUser: startedByUser)
+        return Program(signer: own, startedByUser: startedByUser, isSystemService: isSystemService)
+    }
+
+    /// Apple-signed and in a sealed system folder. Both: the path alone is
+    /// only where the process says it was loaded from.
+    static func isSystemService(_ signer: Signer, path: String?) -> Bool {
+        guard case .apple = signer, let path else { return false }
+        return Gate.systemServiceFolders.contains { path.hasPrefix($0) }
     }
 }
 
@@ -186,7 +195,8 @@ public final class AwayOpener: @unchecked Sendable {
                 outcomes.append(Outcome(attempt: attempt, verdict: nil))
                 continue
             }
-            let flow = Flow(app: parties.app, process: parties.process)
+            let flow = Flow(app: parties.app, process: parties.process,
+                            destination: Destination.of(attempt.remoteAddress))
             let verdict = Gate.decide(flow, context)
             outcomes.append(Outcome(attempt: attempt, verdict: verdict))
             if verdict.allowed { allowed.append(OpenConnection(attempt)) }

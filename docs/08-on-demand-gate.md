@@ -333,7 +333,9 @@ By hand, or by reading logs:
   long a blocked attempt takes to open (target: before the 1 s retry).
 - Whether root sees every user's sockets in libproc (L3-a).
 - Whether our anchor's `quick` rules are evaluated before `com.apple`'s.
-- How much of push, updates, time and Find My `17.0.0.0/8` covers.
+- Which Apple daemons sync while away under the system-service rule (G14):
+  iCloud Drive, Messages, Photos, push; and any outside `/System/Library`
+  or `/usr/libexec` that would then wait.
 - That a download and a call survive the gate closing.
 - AirDrop and a LAN printer with the gate on.
 - Whether root can read the ARP table, or relies on the IPv6 fallback (G2).

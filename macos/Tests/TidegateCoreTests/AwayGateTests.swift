@@ -57,6 +57,8 @@ final class AwayGateTests: XCTestCase {
         XCTAssertEqual(Destination.of("fe80::1"), .linkLocal)
         XCTAssertEqual(Destination.of("fd00::5"), .localNetwork)
         XCTAssertEqual(Destination.of("2001:db8::1"), .internet)
+        XCTAssertEqual(Destination.of("2620:149:a44::1"), .appleNetwork, "Apple's IPv6 block")
+        XCTAssertEqual(Destination.of("2620:14a::1"), .internet, "only 2620:149::/32 is Apple's")
         XCTAssertEqual(Destination.of("::1"), .loopback)
     }
 

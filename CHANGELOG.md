@@ -135,6 +135,12 @@ will be listed here.
   program and keep a copy to use once the gate opened. The kernel marks a
   socket with a copy anywhere else as shared; a shared connection now
   belongs to nobody and is refused.
+- **G14: Apple's network is no longer open to every program.**
+  `17.0.0.0/8` passed any program, so malware could upload through iCloud.
+  Now only macOS's own services reach Apple's network: Apple-signed, in
+  the sealed `/System/Library` or `/usr/libexec`. `curl`, `python3` and
+  unsigned code are refused. Apple's IPv6 block (`2620:149::/32`) is
+  recognised too; on IPv6 networks the old rule never applied.
 
 ### Fixed (found by the first root run in a VM, by a four-part audit, and by the gap register)
 

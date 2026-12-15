@@ -233,13 +233,14 @@ final class PfRulesetTests: XCTestCase {
         let decided = [
             "pass out log quick proto { tcp, udp } from any to <tidegate_dns> port 53 keep state",
             "block drop out log quick proto { tcp, udp } from any to any port 53",
-            "pass out log quick inet from any to 17.0.0.0/8 keep state",
             "pass out log quick inet from any to 203.0.113.7",
             "pass out log quick from any to <tidegate_open> keep state",
             "block drop out log quick all",
             "block drop in log quick all",
         ]
         for rule in decided { XCTAssertTrue(lines.contains(rule), "missing or unlogged: \(rule)") }
+        XCTAssertFalse(lines.contains { $0.contains("17.0.0.0/8") },
+                       "G14: Apple's network is the gate's to decide, not open to every program")
         XCTAssertFalse(lines.contains { $0.hasSuffix("no state") && $0.contains(" log ") },
                        "a stateless logged rule logs every packet")
     }

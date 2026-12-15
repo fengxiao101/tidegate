@@ -1171,3 +1171,22 @@ keeps a copy, so the gate credits the trusted program.
   connecting sockets across this user's processes (Chrome, Safari's helpers
   and the rest), none was shared.
 - So keeping a copy, which the attack needs, is what marks the socket.
+
+## 24. Apple's network, by address (2026-12-15)
+
+For gap G14: `17.0.0.0/8` was open to every program.
+
+- **Apple's IPv6 block is `2620:149::/32`**: an ARIN allocation to Apple
+  Inc., originated by Apple's AS714
+  ([bgp.he.net](https://bgp.he.net/net/2620:149:bb::/48), read 2026-12-15).
+  Smaller AS714 prefixes inside `2a01:b740::/32` appear too, but the /32
+  itself could not be confirmed, so it is left out.
+- **On this Mac's IPv6 network, no process had a connection to
+  `17.0.0.0/8`** (measured 2026-12-15 with libproc, as an ordinary user).
+  So the old IPv4-only rule did not cover Apple's traffic here at all.
+- **Apple's daemons mostly run as root** (apsd, cloudd's system side), so an
+  ordinary user cannot see their sockets; which of them connect, and from
+  where, is a VM measurement (docs/08 §11).
+- **`/System/Library` and `/usr/libexec` are on the sealed system volume**,
+  read-only since macOS 11, so a program found there with an Apple
+  signature is part of macOS. General tools are in `/usr/bin` and `/bin`.

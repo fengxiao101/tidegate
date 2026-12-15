@@ -29,13 +29,16 @@ final class GateTests: XCTestCase {
         app: Signer,
         process: Signer? = nil,
         startedByUser: Bool = false,
+        systemService: Bool = false,
+        to destination: Destination = .internet,
         present: Bool = true,
         frontmost: Signer? = nil,
         known: Set<String> = [],
         strict: Bool = false
     ) -> GateVerdict {
-        let flow = Flow(app: Program(signer: app, startedByUser: startedByUser),
-                        process: process.map { Program(signer: $0) })
+        let flow = Flow(app: Program(signer: app, startedByUser: startedByUser, isSystemService: systemService),
+                        process: process.map { Program(signer: $0, isSystemService: systemService) },
+                        destination: destination)
         let context = GateContext(
             presence: present ? .present : .away,
             frontmost: frontmost,
@@ -52,6 +55,35 @@ final class GateTests: XCTestCase {
         XCTAssertTrue(decide(app: safari, process: .apple(identifier: "com.apple.WebKit.Networking"),
                              frontmost: safari).allowed,
                       "WebKit fetching for Safari is Safari")
+    }
+
+    // MARK: Apple's network (G14)
+
+    private let imagent = Signer.apple(identifier: "com.apple.imagent")   // Messages
+
+    func testMacOSServicesReachApplesNetworkWhileAway() {
+        XCTAssertEqual(decide(app: imagent, systemService: true, to: .appleNetwork, present: false).reason,
+                       .appleService, "Messages and iCloud keep syncing while you are away")
+    }
+
+    func testOnlyMacOSServicesReachApplesNetwork() {
+        XCTAssertFalse(decide(app: curl, to: .appleNetwork, present: false).allowed,
+                       "curl is Apple-signed but a general tool: an iCloud upload by malware")
+        XCTAssertFalse(decide(app: malware, systemService: true, to: .appleNetwork, present: false).allowed,
+                       "an unsigned program is never a system service, whatever it claims")
+        XCTAssertFalse(decide(app: imagent, systemService: true, to: .internet, present: false).allowed,
+                       "a system service gets Apple's network, not the internet")
+    }
+
+    func testASystemServiceIsAppleSignedAndInTheSealedFolders() {
+        let apple = Signer.apple(identifier: "com.apple.imagent")
+        XCTAssertTrue(ProcessAttribution.isSystemService(
+            apple, path: "/System/Library/PrivateFrameworks/IMCore.framework/imagent.app/Contents/MacOS/imagent"))
+        XCTAssertTrue(ProcessAttribution.isSystemService(apple, path: "/usr/libexec/rapportd"))
+        XCTAssertFalse(ProcessAttribution.isSystemService(curl, path: "/usr/bin/curl"))
+        XCTAssertFalse(ProcessAttribution.isSystemService(
+            zoom, path: "/System/Library/Fake/zoom"), "a path is only a claim without Apple's signature")
+        XCTAssertFalse(ProcessAttribution.isSystemService(apple, path: nil), "process gone")
     }
 
     func testACallOrVideoInFront() {

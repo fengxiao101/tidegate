@@ -297,10 +297,8 @@ public enum PfRuleset {
             + ["# The local network, only while <\(lanTable)> is filled (a trusted network)."]
             + trusted
             + [
-                "# Apple's own network (push, updates, time, Find My).",
-                "# BYPASS: open to every program (docs/09, G14).",
-                "pass out log quick inet from any to 17.0.0.0/8 keep state",
                 "# While closed: single connections the gate allowed, one rule each.",
+                "# Apple's network is among them, for macOS's own services only (G14).",
                 "anchor \"\(awayAnchor)\"",
               ]
             + exemptionRules(policy, logged: true)
