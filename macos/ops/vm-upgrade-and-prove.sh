@@ -10,9 +10,10 @@
 # The shared folder holds Tidegate.app and both scripts (docs/03 Stage 1).
 # GOTCHA: copy it out first. In VirtualBuddy (2026-12-15) root cannot read
 # the shared folder: sudo said "command not found" for a file `ls` showed.
-# Run it from Terminal: typing the password there is the input that teaches
-# the daemon Terminal is an app you use, which makes the proof's own
-# downloads "work you started" (Control.swift, learnAfterSeconds).
+# Run it from Terminal, and move the mouse there once the menu app opens:
+# that input teaches the daemon Terminal is an app you use, which makes the
+# proof's own downloads "work you started" (Control.swift). Typing the
+# password does not count; it comes before the app is running.
 #
 # WATCH OUT: removes any Tidegate already installed in this VM, then cuts
 # the VM's internet for a few minutes. Refuses to run on real hardware.
@@ -67,7 +68,9 @@ rm -rf "$stage"
 
 say "== opening the menu app in the user's session"
 launchctl asuser "$console_uid" /usr/bin/open "$APP"
-sleep 8   # the app's first report, and Terminal learned while in front
+# The proof waits for Terminal to be learned: an uninstall forgot it, and
+# learning needs input in Terminal from now on (vm-app-proof.sh, 0b).
+sleep 3
 
 say "== the proof"
 "$HERE/vm-app-proof.sh"

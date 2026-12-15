@@ -34,6 +34,7 @@ PUBLIC_HOST=www.apple.com
 PROBE_URL=https://example.com
 JOB=app.tidegate.prooftest   # a launchd job: how malware runs, not from you
 STOPPED=/var/db/tidegate/stopped.json
+KNOWN=/var/db/tidegate/known-apps.json
 
 [[ "$(sysctl -n kern.hv_vmm_present 2>/dev/null)" == 1 ]] \
     || { echo "refusing: this is not a virtual machine" >&2; exit 2; }
@@ -102,6 +103,7 @@ cleanup() {
     launchctl remove "$JOB" 2>/dev/null
     "$CTL" gate watch 0 --commit >/dev/null 2>&1
     "$CTL" gate remote off --commit >/dev/null 2>&1
+    "$CTL" gate strict off --commit >/dev/null 2>&1
     "$CTL" pause off --commit >/dev/null 2>&1
     "$CTL" gate away 0 --commit >/dev/null 2>&1
     "$CTL" gate off --commit >/dev/null 2>&1
@@ -114,6 +116,16 @@ LOCAL_PORT="$(cat "$PORT_FILE")"
 say "== 0. before: macOS $(sw_vers -productVersion), phase=$(field phase)"
 expect "public internet reachable before the test" public_ip
 expect "localhost server reachable before the test" localhost_up
+
+say "== 0b. Terminal learned as an app you use"
+# Learning needs input in Terminal after the menu app opens (Control.swift,
+# learnAfterSeconds). An uninstall forgets learned apps on purpose, so after
+# vm-upgrade-and-prove.sh it has to happen again: without it, every "work
+# you started" check below fails for that reason, not a real one.
+say "   move the mouse or type in this Terminal window now"
+for _ in $(seq 1 90); do grep -q com.apple.Terminal "$KNOWN" 2>/dev/null && break; sleep 1; done
+grep -q com.apple.Terminal "$KNOWN" 2>/dev/null && pass "Terminal is an app you use" \
+    || fail "Terminal is an app you use (no input in Terminal after the menu app opened?)"
 
 say "== 1. quick pause"
 "$CTL" pause on --commit >/dev/null
@@ -166,6 +178,11 @@ result="$(cat /var/tmp/tidegate-prooftest.out 2>/dev/null)"
 [[ "$result" == "000" || -z "$result" ]] \
     && pass "the same download from a launchd job is refused (got '${result:-nothing}')" \
     || fail "the same download from a launchd job is refused (got HTTP $result)"
+# G14: Apple's network is a gate decision now, for macOS's own services
+# only. Before 2026-12-15 pf passed 17.0.0.0/8 for every program.
+[[ "$(launchd_fetch /usr/bin/curl -s --max-time 12 -o /dev/null http://17.253.144.10)" == ok ]] \
+    && fail "Apple's network is closed to a launchd job's curl (G14)" \
+    || pass "Apple's network is closed to a launchd job's curl (G14)"
 grep -q "GATE  away: opened" /var/log/tidegate.log && pass "the daemon logged an opening" || fail "the daemon logged an opening"
 grep -q "GATE  away: refused" /var/log/tidegate.log && pass "the daemon logged a refusal" || fail "the daemon logged a refusal"
 
@@ -185,6 +202,8 @@ done
 grep -q '"curl"' "$REPORT" && pass "the report names curl as a program that connected"     || fail "the report names curl as a program that connected"
 grep -Eq 'Outbound: [0-9]+ allowed, [1-9][0-9]* refused' "$REPORT" && pass "the report counts refused connections"     || fail "the report counts refused connections"
 grep -q "NOT SEEN:" "$REPORT" && pass "the report says what it cannot see"     || fail "the report says what it cannot see"
+grep -q "run by: started by launchd" "$REPORT" && pass "the report says a launchd job ran curl (A9)" \
+    || fail "the report says a launchd job ran curl (A9)"
 say "   technical report saved: $REPORT"
 
 say "== 7. Stopped recently and the watch week (docs/08 §6.7)"
@@ -202,7 +221,12 @@ wait_for gate.open true 10 >/dev/null && pass "open while away in the watch week
 # real refusal outranks a watch note.
 [[ "$(launchd_fetch /usr/bin/perl -MIO::Socket::INET -e "'exit !IO::Socket::INET->new(PeerAddr=>\"example.com:80\",Timeout=>8)'")" == ok ]] \
     && pass "a launchd job's connection goes through while watching" \
-    || fail "a launchd job's connection goes through while watching"
+    || { fail "a launchd job's connection goes through while watching"
+         say "   job printed: '$(cat /var/tmp/tidegate-prooftest.out 2>/dev/null)'"
+         say "   open table: $(pf_table tidegate_open | tr -s ' \n' ' ')"
+         /usr/bin/perl -MIO::Socket::INET -e 'exit !IO::Socket::INET->new(PeerAddr=>"example.com:80",Timeout=>8)' \
+             && say "   the same connection run directly, not by launchd: connects" \
+             || say "   the same connection run directly, not by launchd: fails too"; }
 noted=no
 for _ in $(seq 1 10); do grep -q '"wouldHave" : true' "$STOPPED" && { noted=yes; break; }; sleep 1; done
 [[ "$noted" == yes ]] && pass "and it is listed as would-have-stopped" \
@@ -225,6 +249,23 @@ pf_table tidegate_dhcp | grep -qF "$server" \
     && pass "the lease's DHCP server ($server) is in its table" \
     || fail "the lease's DHCP server (${server:-none}) is in its table"
 expect "the Mac kept its address" has_address
+# G20: whether root sees the Wi-Fi name. Recorded, not judged: a VM has no Wi-Fi.
+say "   gate status: $("$CTL" gate status 2>&1 | grep 'this network')"
+
+say "== 9. Strict (docs/08 §6.5): closed while you are here too"
+"$CTL" gate strict on --commit >/dev/null
+wait_for gate.open false 10 >/dev/null && pass "closed while present in Strict" || fail "closed while present in Strict"
+start=$SECONDS
+if curl -s --max-time 15 -o /dev/null "$PROBE_URL"; then
+    pass "a download from Terminal connects in Strict (first connection took $((SECONDS - start)) s, docs/09 S1)"
+else
+    fail "a download from Terminal connects in Strict"
+fi
+[[ "$(launchd_fetch /usr/bin/curl -s --max-time 12 -o /dev/null "$PROBE_URL")" == ok ]] \
+    && fail "the same download from a launchd job is refused in Strict" \
+    || pass "the same download from a launchd job is refused in Strict"
+"$CTL" gate strict off --commit >/dev/null
+wait_for gate.open true 10 >/dev/null && pass "open again with Strict off" || fail "open again with Strict off"
 
 # Readable copies: the originals are root's, and these go back to the host.
 cp /var/log/tidegate-setup.log /var/log/tidegate.log "$(dirname "$LOG")/" 2>/dev/null \
