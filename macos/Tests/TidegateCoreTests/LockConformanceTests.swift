@@ -14,11 +14,13 @@ final class LockConformanceTests: XCTestCase {
         _ state: LockState,
         _ settings: LockSettings,
         _ instant: Instant,
-        _ scope: Set<String>?
+        _ scope: Set<String>?,
+        _ restricted: Set<String>?
     ) throws -> LockState {
         switch action {
         case "request":
-            return try Lock.beginRequest(state, settings: settings, at: instant, scope: scope)
+            return try Lock.beginRequest(state, settings: settings, at: instant, scope: scope,
+                                         restricted: restricted)
         case "confirm":
             return try Lock.confirmRequest(state, settings: settings, at: instant)
         case "cancel":
@@ -111,6 +113,13 @@ final class LockConformanceTests: XCTestCase {
                     monotonic: Double(monotonic),
                     boot: step["boot"] as? String ?? "boot-1"
                 )
+                // What the schedule blocks now, if the step says: a wait no
+                // longer covering a block is dropped before anything else,
+                // as LockKeeper.current does.
+                let restricted = (step["restricted"] as? [String]).map(Set.init)
+                if let restricted {
+                    state = Lock.dropRequestOutsideBlock(state, restricted: restricted)
+                }
 
                 if let action {
                     checked += 1
@@ -119,7 +128,8 @@ final class LockConformanceTests: XCTestCase {
                         // Rebinding only on success is what makes "a failed
                         // action changes nothing" true rather than asserted.
                         state = try act(
-                            action, state, settings, instant, (step["scope"] as? [String]).map(Set.init)
+                            action, state, settings, instant, (step["scope"] as? [String]).map(Set.init),
+                            restricted
                         )
                         if let wanted {
                             failures.append(

@@ -24,6 +24,12 @@
 // A reboot resets the monotonic clock, so a reboot while waiting restarts the
 // wait and a reboot while unlocked ends it. Both fail in the safe direction.
 //
+// The wait only counts while there is a block to lift. A request is refused
+// when nothing in its scope is blocked, and a pending one is dropped once that
+// becomes true. Otherwise the wait could be served in advance: request at
+// 21:44, confirm at 22:03, and a 22:00 block is lifted for half an hour having
+// cost no waiting while anything was blocked (docs/09 E7, as the box's B7).
+//
 // DIVERGENCE from the box, on purpose: Python's `time.monotonic()` stops while
 // a Linux machine is suspended, which is right for an always-on box and wrong
 // for a laptop — a 15-minute wait would pause with the lid closed. Here the
@@ -269,12 +275,18 @@ public enum Lock {
         _ state: LockState,
         settings: LockSettings,
         at instant: Instant,
-        scope: Set<String>? = nil
+        scope: Set<String>? = nil,
+        restricted: Set<String>? = nil
     ) throws -> LockState {
         var next = reconcile(state, at: instant).state
         let current = phase(of: next, at: instant)
         guard current == .idle else {
             throw LockError("cannot request an unlock while \(current.rawValue)")
+        }
+        // `restricted`: the clients the schedule blocks now. nil where there
+        // is no schedule: then any time counts.
+        if let restricted, !coversABlock(scope, restricted: restricted) {
+            throw LockError(nothingBlocked)
         }
         next.lastSeenAt = instant.wall
         next.pending = PendingRequest(
@@ -354,6 +366,32 @@ public enum Lock {
             emergency: true
         )
         next.emergenciesUsed += 1
+        return next
+    }
+
+    /// Word for word the box's NOTHING_BLOCKED: the shared fixture matches it.
+    public static let nothingBlocked = "nothing this unlock would lift is blocked right now, so "
+        + "there is no wait to serve — ask once a block has started"
+
+    /// Whether an unlock of `scope` would lift anything, given the clients
+    /// the schedule blocks or soft-blocks right now.
+    ///
+    /// BYPASS: anything in the scope is enough, as on the box. A request for
+    /// every client made during a short block on one survives into a long
+    /// block on another that starts before the first ends.
+    public static func coversABlock(_ scope: Set<String>?, restricted: Set<String>) -> Bool {
+        guard let scope else { return !restricted.isEmpty }
+        return !scope.isDisjoint(with: restricted)
+    }
+
+    /// `state` without its pending request if that would lift nothing now.
+    /// Not recorded, like a request that lapses: it spends and grants nothing.
+    public static func dropRequestOutsideBlock(_ state: LockState, restricted: Set<String>) -> LockState {
+        guard let pending = state.pending, !coversABlock(pending.scope, restricted: restricted) else {
+            return state
+        }
+        var next = state
+        next.pending = nil
         return next
     }
 

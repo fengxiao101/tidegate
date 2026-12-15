@@ -10,15 +10,30 @@ public struct LockKeeper {
     public let settings: LockSettings
     public let store: LockStore
     public let ledger: Ledger
+    /// The clients the schedule blocks at a wall time, so a wait counts only
+    /// during a block (Lock.swift header). nil where there is no schedule,
+    /// as in the keeper's own tests: then every wait counts.
+    public let restrictedAt: (@Sendable (Date) -> Set<String>)?
 
     public init(
         settings: LockSettings,
         store: LockStore = LockStore(),
-        ledger: Ledger = Ledger()
+        ledger: Ledger = Ledger(),
+        restrictedAt: (@Sendable (Date) -> Set<String>)? = nil
     ) {
         self.settings = settings
         self.store = store
         self.ledger = ledger
+        self.restrictedAt = restrictedAt
+    }
+
+    /// Floored by the ledger, and without a request that no longer covers a
+    /// block. The one place both happen, so no read or transition sees a
+    /// count that was reset or a wait that is not being served.
+    private func current(_ state: LockState, at instant: Instant) -> LockState {
+        let floored = floored(state)
+        guard let restricted = restrictedAt?(instant.wall) else { return floored }
+        return Lock.dropRequestOutsideBlock(floored, restricted: restricted)
     }
 
     /// The lifetime emergency count, raised to what the ledger has seen.
@@ -50,7 +65,7 @@ public struct LockKeeper {
     /// until something calls `tick`. The daemon does, every 30 seconds. The
     /// error is in the safe direction — a wait never gets shorter.
     public func state(at instant: Instant = .now()) throws -> LockState {
-        Lock.reconcile(floored(try store.load()), at: instant).state
+        Lock.reconcile(current(try store.load(), at: instant), at: instant).state
     }
 
     /// Reconciled and saved, with anything the clocks forced recorded.
@@ -58,7 +73,7 @@ public struct LockKeeper {
     public func tick(at instant: Instant = .now()) throws -> LockState {
         var notices: [String] = []
         let after = try store.transact { stored in
-            let result = Lock.reconcile(floored(stored), at: instant)
+            let result = Lock.reconcile(current(stored, at: instant), at: instant)
             notices = result.notices
             return result.state
         }
@@ -75,7 +90,8 @@ public struct LockKeeper {
     ) throws -> LockState {
         try commit(LedgerEvent.unlockRequested, instant) { state in
             let next = try Lock.beginRequest(
-                state, settings: settings, at: instant, scope: scope
+                state, settings: settings, at: instant, scope: scope,
+                restricted: restrictedAt?(instant.wall)
             )
             return (next, ["scope": LockKeeper.describe(scope)])
         }
@@ -141,9 +157,9 @@ public struct LockKeeper {
     ) throws -> LockState {
         var detail: [String: String] = [:]
         let next = try store.transact { state in
-            // Floored here, so the count a transition is judged against is the
-            // honest one and the corrected number gets written back.
-            let (next, recorded) = try change(floored(state))
+            // Through `current` here, so the count a transition is judged
+            // against is the honest one and the corrected number is saved.
+            let (next, recorded) = try change(current(state, at: instant))
             detail = recorded
             return next
         }

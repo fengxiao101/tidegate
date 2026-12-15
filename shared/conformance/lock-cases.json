@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "Hand-written spec for the commitment layer. See README.md. Every step supplies an explicit monotonic reading, so these test the state machine rather than either platform's clock -- the two deliberately differ about whether sleep counts (macos/Sources/TidegateCore/Lock.swift). Runners must still reconcile after each step that acts and keep the result: the reads reconcile for themselves so a raw read is never WRONG, but only a kept reconciliation PERSISTS a wait restarted by a reboot, and the cases that reboot twice depend on that being written down. A step may also carry `boot`, the kernel's identifier for the current boot; absent means \"boot-1\". A change of `boot` is a reboot even when the monotonic reading did not go backwards -- the case uptime alone cannot see.",
+  "note": "Hand-written spec for the commitment layer. See README.md. Every step supplies an explicit monotonic reading, so these test the state machine rather than either platform's clock -- the two deliberately differ about whether sleep counts (macos/Sources/TidegateCore/Lock.swift). Runners must still reconcile after each step that acts and keep the result: the reads reconcile for themselves so a raw read is never WRONG, but only a kept reconciliation PERSISTS a wait restarted by a reboot, and the cases that reboot twice depend on that being written down. A step may also carry `boot`, the kernel's identifier for the current boot; absent means \"boot-1\". A change of `boot` is a reboot even when the monotonic reading did not go backwards -- the case uptime alone cannot see. A step may carry `restricted`: the clients the schedule blocks at that moment. When present, a request that would lift none of them is refused, and a pending one that would lift none is dropped before the step acts or is read; absent means no schedule, and every wait counts.",
   "settings": {
     "standard": {
       "unlock_delay_minutes": 15,
@@ -321,7 +321,7 @@
           "expect_phase": "idle"
         }
       ],
-      "why": "Otherwise the old request is still sitting there when the emergency grant expires, matured and ready to confirm \u2014 a second unlock nobody waited for."
+      "why": "Otherwise the old request is still sitting there when the emergency grant expires, matured and ready to confirm — a second unlock nobody waited for."
     },
     {
       "name": "a scoped unlock lifts only what it names",
@@ -504,6 +504,121 @@
         }
       ],
       "why": "The audit's scenario, on the box where the emergency button needs no root: spend an emergency just after boot, power-cycle, and arrange for the scheduler to start later than before. Every cycle used to keep the grant alive, so one emergency became an unlimited unlock."
+    },
+    {
+      "name": "a wait counts only while something is blocked",
+      "settings": "standard",
+      "steps": [
+        {
+          "do": "request",
+          "monotonic": 0,
+          "restricted": [],
+          "expect_error": "nothing this unlock would lift is blocked"
+        },
+        {
+          "at": 0,
+          "restricted": [],
+          "expect_phase": "idle"
+        },
+        {
+          "do": "request",
+          "monotonic": 60,
+          "restricted": [
+            "laptop"
+          ]
+        },
+        {
+          "at": 600,
+          "restricted": [
+            "laptop"
+          ],
+          "expect_phase": "waiting",
+          "expect_remaining_seconds": 360
+        },
+        {
+          "at": 700,
+          "restricted": [],
+          "expect_phase": "idle",
+          "expect_remaining_seconds": null
+        },
+        {
+          "at": 1000,
+          "restricted": [
+            "laptop"
+          ],
+          "expect_phase": "idle"
+        }
+      ],
+      "why": "Asked at 21:44 for a 22:00 block, the wait would be over before anything was blocked: a free unlock. So a request needs a block to lift, and dies when its block ends."
+    },
+    {
+      "name": "a scoped request needs its own client blocked",
+      "settings": "standard",
+      "steps": [
+        {
+          "do": "request",
+          "monotonic": 0,
+          "scope": [
+            "laptop"
+          ],
+          "restricted": [
+            "phone"
+          ],
+          "expect_error": "nothing this unlock would lift is blocked"
+        },
+        {
+          "do": "request",
+          "monotonic": 0,
+          "scope": [
+            "laptop"
+          ],
+          "restricted": [
+            "laptop",
+            "phone"
+          ]
+        },
+        {
+          "at": 300,
+          "restricted": [
+            "phone"
+          ],
+          "expect_phase": "idle"
+        }
+      ],
+      "why": "The phone's block is not the laptop's: waiting through it would buy the laptop an unlock it never waited for."
+    },
+    {
+      "name": "an unscoped request lives while anything is blocked, and a grant outlives the block",
+      "settings": "standard",
+      "steps": [
+        {
+          "do": "request",
+          "monotonic": 0,
+          "restricted": [
+            "phone"
+          ]
+        },
+        {
+          "at": 900,
+          "restricted": [
+            "phone"
+          ],
+          "expect_phase": "confirmable"
+        },
+        {
+          "do": "confirm",
+          "monotonic": 900,
+          "restricted": [
+            "phone"
+          ]
+        },
+        {
+          "at": 960,
+          "restricted": [],
+          "expect_phase": "granted"
+        }
+      ],
+      "why": "Only a pending wait is dropped. A grant already paid for runs out on its own clock."
     }
   ]
 }

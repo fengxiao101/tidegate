@@ -335,6 +335,36 @@ final class AgentDecisionTests: XCTestCase {
         try MacAgent(policy: policy, clientKey: "laptop", pfctl: Pfctl(dryRun: true), lock: lock)
     }
 
+    /// E7: with the schedule wired in, as the CLI and daemon build it
+    /// (makeLock), a wait counts only while its block is on.
+    func testTheWaitCountsOnlyDuringTheBlock() throws {
+        let policy = try Policy.parse([
+            "version": 1, "timezone": "UTC",
+            "clients": ["laptop": ["label": "MacBook", "mac": "11:22:33:44:55:66"]],
+            "windows": [["name": "evening", "mode": "block_all", "days": ["everyday"],
+                         "start": "22:00", "end": "23:00"]],
+        ])
+        let keeper = LockKeeper(
+            settings: policy.lock,
+            store: LockStore(path: directory.appendingPathComponent("lock.json").path),
+            ledger: Ledger(path: directory.appendingPathComponent("audit.jsonl").path),
+            restrictedAt: { policy.restrictedClients(at: $0) }
+        )
+        let evening = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-07T21:44:00Z"))
+        func at(_ minutes: Double) -> Instant {
+            Instant.at(wall: evening.addingTimeInterval(minutes * 60), monotonic: minutes * 60)
+        }
+
+        XCTAssertThrowsError(try keeper.request(at: at(0)), "16 minutes before the block: nothing to lift") {
+            XCTAssertEqual(($0 as? LockError)?.description, Lock.nothingBlocked)
+        }
+        XCTAssertNotNil(try keeper.request(at: at(71)).pending, "22:55, inside the block")
+        XCTAssertEqual(Lock.phase(of: try keeper.state(at: at(75)), at: at(75)), .waiting, "22:59")
+        // 23:01: the block is over, six minutes into a fifteen-minute wait.
+        try keeper.tick(at: at(77))
+        XCTAssertNil(try keeper.store.load().pending, "dropped and saved, not paused")
+    }
+
     func testWithoutACommitmentLayerTheScheduleIsTheWholeAnswer() throws {
         let policy = try blockedPolicy()
         let decision = try agent(policy, nil).decision()

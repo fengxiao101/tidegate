@@ -79,6 +79,18 @@ final class CLITests: XCTestCase {
         try FileManager.default.copyItem(atPath: Self.example, toPath: path("policy.json"))
     }
 
+    /// The example policy with its windows replaced, so an unlock test does
+    /// not depend on the time of day it runs: a wait counts only during a
+    /// block (docs/09 E7).
+    private func writeExample(blockingAllDay: Bool) throws {
+        var policy = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: Data(contentsOf: Fixtures.examplePolicy)) as? [String: Any])
+        policy["windows"] = blockingAllDay
+            ? [["name": "all day", "mode": "block_all", "days": ["everyday"], "start": "00:00", "end": "24:00"]]
+            : []
+        try JSONSerialization.data(withJSONObject: policy).write(to: URL(fileURLWithPath: path("policy.json")))
+    }
+
     // MARK: - Refusals
 
     func testVersionNamesTheRelease() throws {
@@ -176,7 +188,7 @@ final class CLITests: XCTestCase {
     // MARK: - The unlock flow, in a test setup
 
     func testAnUnlockWaitsAndIsRecorded() throws {
-        try copyExample()
+        try writeExample(blockingAllDay: true)
         let request = try run(["unlock", "request", "--commit"] + testSetup)
         XCTAssertEqual(request.status, 0, request.err)
         XCTAssertTrue(request.out.hasPrefix("lock: waiting"), request.out)
@@ -191,5 +203,14 @@ final class CLITests: XCTestCase {
         let ledger = try String(contentsOfFile: path("audit.jsonl"), encoding: .utf8)
         XCTAssertEqual(ledger.split(separator: "\n").count, 1, "only the request is recorded: \(ledger)")
         XCTAssertTrue(ledger.contains("unlock_requested"), ledger)
+    }
+
+    func testAnUnlockIsRefusedWhenNothingIsBlocked() throws {
+        // E7: a wait served before the block starts would buy a free unlock.
+        try writeExample(blockingAllDay: false)
+        let request = try run(["unlock", "request", "--commit"] + testSetup)
+        XCTAssertNotEqual(request.status, 0)
+        XCTAssertTrue(request.err.contains("nothing this unlock would lift is blocked"), request.err)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path("audit.jsonl")), "nothing recorded")
     }
 }

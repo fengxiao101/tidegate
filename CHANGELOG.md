@@ -148,6 +148,11 @@ will be listed here.
   trusted network must also match its Wi-Fi security, and its name when
   macOS shows it, so an open hotspot or someone else's network cannot pose
   as home. Networks trusted before this are offered for trust again.
+- **E7: an unlock's wait can no longer be served before its block.** The
+  Mac's lock now does what the box's does since B7: a request is refused
+  while nothing it would lift is blocked, and dropped when that ends. The
+  rule is in both pure layers and in the shared lock fixture, so the two
+  cannot drift apart again.
 
 ### Fixed (found by the first root run in a VM, by a four-part audit, and by the gap register)
 

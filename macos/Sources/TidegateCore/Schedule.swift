@@ -70,6 +70,16 @@ public extension Policy {
             .max() ?? .allow
     }
 
+    /// Clients the schedule blocks or soft-blocks at `instant`: everything an
+    /// unlock would lift. The lock counts a wait only while its scope meets
+    /// this set. Mirrors the box's `restricted_now`. A policy whose timezone
+    /// cannot be read was refused at load; if it still fails here, every
+    /// client counts as blocked, which is how the lock behaved before.
+    func restrictedClients(at instant: Date) -> Set<String> {
+        guard let moment = try? localMoment(at: instant) else { return Set(clients.keys) }
+        return Set(clients.keys.filter { effectiveMode(for: $0, at: moment) != .allow })
+    }
+
     /// "changes in 2h 15m". Word for word the box's `format_countdown`: the
     /// two are compared as strings by shared/conformance/parity_sweep.py, so
     /// a difference in either the arithmetic or the wording is a failure.

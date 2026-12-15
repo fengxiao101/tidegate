@@ -129,7 +129,8 @@ sudo $CTL unlock confirm --client laptop --commit  # inside the window
 ```
 
 Miss the confirm window and the request dies; starting over costs the full
-delay. `unlock emergency` skips the wait, is counted for life, and is recorded
+delay. A request is accepted only while a block it would lift is on, and is
+dropped if that block ends first, so the wait cannot be served in advance. `unlock emergency` skips the wait, is counted for life, and is recorded
 in `/var/db/tidegate/audit.jsonl`. That ledger is append-only and is *half of
 the count*, not a copy of it: the number in force is the higher of the ledger
 and the state file, so deleting `lock.json` to get your emergencies back does

@@ -326,11 +326,16 @@ def begin_request(
     instant: Instant,
     *,
     scope: frozenset[str] | None = None,
+    restricted: frozenset[str] | None = None,
 ) -> LockState:
+    """`restricted`: the clients the schedule blocks now (see the header).
+    None where there is no schedule: then any time counts."""
     state = reconcile(state, instant)
     current = phase_of(state, instant)
     if current is not Phase.IDLE:
         raise LockError(f"cannot request an unlock while {current.value}")
+    if restricted is not None and not covers_a_block(scope, restricted):
+        raise LockError(NOTHING_BLOCKED)
     return replace(
         state,
         last_seen_at=instant.wall,
@@ -407,6 +412,14 @@ def _grant_from(
         scope=scope,
         emergency=emergency,
     )
+
+
+#: Word for word the Mac's (Lock.nothingBlocked): the shared lock fixture
+#: matches on it.
+NOTHING_BLOCKED = (
+    "nothing this unlock would lift is blocked right now, so "
+    "there is no wait to serve — ask once a block has started"
+)
 
 
 def covers_a_block(scope: frozenset[str] | None, restricted: frozenset[str]) -> bool:
@@ -726,13 +739,10 @@ class Lock:
         self, instant: Instant, *, scope: frozenset[str] | None = None
     ) -> LockState:
         with self._transaction(instant) as (state, put):
-            restricted = self._restricted(instant)
-            if restricted is not None and not covers_a_block(scope, restricted):
-                raise LockError(
-                    "nothing this unlock would lift is blocked right now, so "
-                    "there is no wait to serve — ask once a block has started"
-                )
-            after = begin_request(state, self.settings, instant, scope=scope)
+            after = begin_request(
+                state, self.settings, instant, scope=scope,
+                restricted=self._restricted(instant),
+            )
             put(after)
         self._record(audit.UNLOCK_REQUESTED, instant, scope=scope)
         return after

@@ -249,7 +249,8 @@ func makeLock(_ policy: Policy, _ options: Options) -> LockKeeper {
     LockKeeper(
         settings: policy.lock,
         store: LockStore(path: options.lockStatePath, dryRun: !options.commit),
-        ledger: makeLedger(options)
+        ledger: makeLedger(options),
+        restrictedAt: { policy.restrictedClients(at: $0) }
     )
 }
 

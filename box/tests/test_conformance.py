@@ -132,9 +132,11 @@ class LockConformance(unittest.TestCase):
         cls.fixture = load_fixture("lock-cases.json")
 
     @staticmethod
-    def act(action, state, settings, instant, scope):
+    def act(action, state, settings, instant, scope, restricted):
         if action == "request":
-            return lock.begin_request(state, settings, instant, scope=scope)
+            return lock.begin_request(
+                state, settings, instant, scope=scope, restricted=restricted
+            )
         if action == "confirm":
             return lock.confirm_request(state, settings, instant)
         if action == "cancel":
@@ -161,6 +163,14 @@ class LockConformance(unittest.TestCase):
                     seconds=step.get("wall_seconds", monotonic)
                 )
                 instant = lock.Instant.at(wall, monotonic, step.get("boot", "boot-1"))
+                # What the schedule blocks now, if the step says: a wait no
+                # longer covering a block is dropped before anything else,
+                # as Lock._current does.
+                restricted = (
+                    frozenset(step["restricted"]) if "restricted" in step else None
+                )
+                if restricted is not None:
+                    state = lock.drop_request_outside_block(state, restricted)
 
                 if "do" in step:
                     scope = (
@@ -171,7 +181,7 @@ class LockConformance(unittest.TestCase):
                         # Rebinding only on success is what makes "a failed
                         # action changes nothing" true rather than asserted.
                         state = self.act(
-                            step["do"], state, settings, instant, scope
+                            step["do"], state, settings, instant, scope, restricted
                         )
                         if step.get("expect_error"):
                             failures.append(

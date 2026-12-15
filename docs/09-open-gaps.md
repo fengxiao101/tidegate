@@ -110,7 +110,6 @@ Closed on 2026-12-14:
 | E2 | The CLI VM proof (`ops/vm-proof.sh`: reboots, tampering, unlocks) has never run | Medium | needs VM | Roadmap |
 | E3 | `selftest` racing the daemon's tick can give a false NOT ENFORCED. Setup retries once; not fixed | Low | open | Nested anchor for the test (roadmap) |
 | E4 | A *replaced* anchor is not detected, only an emptied one | Low | open | Roadmap |
-| E7 | **The Mac's lock very likely lets an unlock's wait be served before its block starts**, as the box's did (B7): its transitions mirror the box's, and the box's fix lives outside the shared fixtures. A hidden engine feature, not in the app | Medium | open (found 2026-12-15) | Port the box's `restricted_at` rule to `LockKeeper`, with a shared fixture |
 | E5 | Root defeats the layer; the boot window before the first tick; the Login Items switch | n/a | accepted | Documented in `macos/README.md` |
 | E6 | Small parsing differences between the box and the Mac (duplicate keys, BOM, whitespace) | Low | accepted | Recorded in the roadmap |
 
