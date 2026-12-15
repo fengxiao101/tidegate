@@ -675,9 +675,12 @@ private struct StrictOption: View {
                    isOn: Binding(get: { model.strict }, set: { model.setStrict($0) }))
                 .toggleStyle(.checkbox)
                 .font(.caption)
+            // fixedSize: the warning is the point of this option, so it
+            // wraps rather than ending in "…" when the menu is crowded.
             Text("May slow things down: a short pause each time an app connects to something new.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.leading, 20)
         }
     }

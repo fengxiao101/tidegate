@@ -87,11 +87,14 @@ enum MenuSnapshots {
                 .background(Color(nsColor: .windowBackgroundColor))
             save(view, as: name, in: directory)
         }
+        // An ordinary-looking day, summarised by the real on-device model
+        // when this Mac has it, so the picture shows what a person sees.
+        let report = AuditReport.sample(suspicious: "agent")
         let reports = DailyReports(client: ControlClient())
         reports.preview(DeliveredReport(
-            report: AuditReport.sample(),
-            simpleSummary: .written("(the AI's paragraph appears here)"),
-            technicalSummary: .unavailable("Apple Intelligence is turned off in System Settings")
+            report: report,
+            simpleSummary: narrated(report, technical: false),
+            technicalSummary: narrated(report, technical: true)
         ))
         save(ReportView().environmentObject(reports).frame(width: 720, height: 600)
                 .background(Color(nsColor: .windowBackgroundColor)),
@@ -99,6 +102,18 @@ enum MenuSnapshots {
         save(CheckView(checks: sampleChecks(), checkedAt: Date()).frame(width: 460)
                 .background(Color(nsColor: .windowBackgroundColor)),
              as: "10-check", in: directory)
+    }
+
+    /// The model's own words, waited for: snapshots are drawn synchronously.
+    private static func narrated(_ report: AuditReport, technical: Bool) -> Narration {
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var result = Narration.unavailable("not run")
+        Task.detached {
+            result = await ReportNarrator.narrate(report, technical: technical)
+            done.signal()
+        }
+        done.wait()
+        return result
     }
 
     /// A gate the service cannot confirm, in its watch week, with remote

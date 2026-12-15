@@ -25,6 +25,28 @@ no prompts.
 **Built for Macs first.** The idea applies to any computer; versions for
 other systems will follow.
 
+<table>
+<tr>
+<td width="33%"><img src="docs/images/menu-protected.png" alt="The Tidegate menu while you are away: on, closed to unknown programs, with two programs listed under Stopped recently and the options below"></td>
+<td width="33%"><img src="docs/images/menu-first-week.png" alt="The Tidegate menu in its first week: watching only, listing what it would have stopped, with Start Protecting Now"></td>
+<td width="33%"><img src="docs/images/check-tidegate.png" alt="The Check Tidegate window: plain-language checks with OK, note and problem marks"></td>
+</tr>
+<tr>
+<td>The menu while you are away. Unknown programs get nothing, and each one is listed.</td>
+<td>The first week only watches, so you can allow what you need before anything is blocked.</td>
+<td>Check Tidegate says in plain words whether it is working.</td>
+</tr>
+</table>
+
+<img src="docs/images/daily-report.png" alt="The daily report, simple version: an AI summary on top, then what needs a look, what was blocked, and how long the internet was closed">
+
+The daily report, in its plain version. The summary on top is written on
+the Mac by Apple's on-device model, and labelled as AI.
+
+These pictures are drawn by the app's own interface code with sample data
+(`TidegateMenuBar --snapshot`); the report's summary is the real on-device
+model's output for that sample.
+
 ## Why it matters
 
 **Attacks are rising.** *Infostealers*, malware that takes saved
@@ -101,6 +123,8 @@ the gate does and does not protect against, is in
 [`docs/08-on-demand-gate.md`](docs/08-on-demand-gate.md). It runs on macOS's
 own packet filter, with no Apple developer account:
 
+<img src="docs/images/how-the-gate-decides.svg" alt="How Tidegate decides each new connection: while you use the Mac it is open; otherwise pf drops the first try, Tidegate finds the program, and opens that one connection only for the app in front of you in Strict, work you started, apps you use, or macOS's own services. Everything else is refused and listed. Inbound is always refused.">
+
 - **While you are here:** open. It opens on your first key press, before
   your click.
 - **While you are away** (screen locked, display asleep, or no input and no
@@ -116,16 +140,20 @@ own packet filter, with no Apple developer account:
   Afterwards, "Stopped recently" in the menu shows every program it turned
   away, with Allow for signed ones, so a block is never silent.
 
+<img src="docs/images/what-runs-where.svg" alt="What runs where: the menu bar app runs as you and talks over signed XPC to the Tidegate service, which runs as root, keeps its settings and records in /var/db/tidegate, loads rules into macOS's packet filter and reads pf's log of each new connection.">
+
 [Why it matters](#why-it-matters) · [The gate](docs/08-on-demand-gate.md) ·
 [Where Tidegate came from](#where-tidegate-came-from) · [Design](#design) ·
 [Threat model](#threat-model) · [Verified evidence](#what-is-verified) ·
 [Installation](#installing)
 
-Version 0.1 is a developer preview. The gate, Strict, the watch week and
-the daily report are built and pass their tests, but have not yet run as root, even in a
-VM; until they have, do not rely on them. What has run as root is the
-engine underneath: a root service that loads and checks firewall rules, and
-a menu bar app with one-click setup. See [What is verified](#what-is-verified).
+Version 0.1 is a developer preview. On 2026-12-15 the gate's core ran as
+root in a macOS VM: while away, a download started from Terminal connected
+in about a second and the same download from a background job was refused,
+and Strict did the same while present. The rest (the watch week's Allow,
+the morning notification, Open at Login, and much more) has not run live
+yet, and [`docs/09`](docs/09-open-gaps.md) lists every such gap; until it has, do not rely on
+Tidegate. See [What is verified](#what-is-verified).
 
 ## Where Tidegate came from
 
