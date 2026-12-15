@@ -1244,3 +1244,23 @@ user, with nothing loaded into pf.
 
   Other vendors' team IDs were not on this Mac, so they are not in
   `Gate.wellKnownTeams`: nothing there is written from memory.
+
+## 27. The first gate run as root, in a VM (2026-12-15)
+
+Measured in a macOS 27.2 guest in VirtualBuddy, driving it from the host.
+What the run proved is in docs/09 ("VM run, 2026-12-15"); these are the
+platform facts it turned up.
+
+- **Root cannot read VirtualBuddy's shared folder in the guest.** `ls` as
+  the user listed `vm-upgrade-and-prove.sh`; `sudo <that path>` said
+  "command not found". Copying the folder to `/var/tmp` first works.
+  The share appears at `~/Desktop/VirtualBuddyShared/<folder>`, not
+  `/Volumes/My Shared Files`.
+- **An ad-hoc signed app prints its requirement as a comment:**
+  `codesign -d -r-` gives `# designated => cdhash H"…"`, so a parser must
+  allow the `# `.
+- **Keyboard input into the VM:** synthesized text arrives as wrong keys
+  (every character became "a"); single key events with the guest window
+  in front arrive correctly. Clicks arrive either way.
+- **A LaunchAgent's `curl` while away:** refused and logged by the gate,
+  with the report naming it ("general-tool-online", "refused").

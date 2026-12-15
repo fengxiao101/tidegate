@@ -60,10 +60,16 @@ public enum ProcessAttribution {
     /// launchd is above it, which is how a LaunchAgent, the classic malware
     /// foothold, starts.
     ///
-    /// `awaySince`: when the person left, if they have. A process that
-    /// started after that is not work they started, whatever its parent:
-    /// a LaunchAgent can have Terminal run a script (`open -a Terminal
-    /// x.command`) while nobody is there (review, 2026-12-15).
+    /// `awaySince`: when the person left, if they have. Then the work must
+    /// already have been running: the process itself or one of its parents
+    /// below the app (Terminal itself does not count, it is always older).
+    /// So `brew install` left running keeps going while the curl it starts
+    /// for each package is new (measured in the VM, 2026-12-15: the old rule,
+    /// the process itself, refused it). A script a LaunchAgent has Terminal
+    /// run while nobody is there (`open -a Terminal x.command`) gets a new
+    /// shell, all of it started after you left (review, 2026-12-15).
+    /// BYPASS: a program the user has let control Terminal (macOS's
+    /// Automation permission) can type into a shell that is already open.
     public static func program(
         pid: pid_t,
         knownApps: Set<String>,
@@ -75,18 +81,18 @@ public enum ProcessAttribution {
     ) -> Program? {
         guard let own = signer(pid) else { return nil }
         let isSystemService = isSystemService(own, path: path(pid))
-        if let awaySince {
-            // Unknown start time: not provably yours.
-            guard let started = startTime(pid), started < awaySince else {
-                return Program(signer: own, startedByUser: false, isSystemService: isSystemService)
-            }
-        }
-        let ancestors = ancestry(pid).dropFirst()
-        let startedByUser = ancestors.contains { ancestor in
+        let chain = ancestry(pid)   // pid first, then its parent, and so on
+        let app = chain.dropFirst().firstIndex { ancestor in
             // isVouched as well as the list: the list is a file, and an
             // unsigned entry in it (damage, an older version) must not count.
             guard let ancestorSigner = signer(ancestor), ancestorSigner.isVouched else { return false }
             return knownApps.contains(ancestorSigner.family)
+        }
+        var startedByUser = app != nil
+        if let app, let awaySince {
+            let work = chain[chain.startIndex..<app]
+            // Unknown start time: not provably yours.
+            startedByUser = work.contains { startTime($0).map { $0 < awaySince } ?? false }
         }
         return Program(signer: own, startedByUser: startedByUser, isSystemService: isSystemService)
     }

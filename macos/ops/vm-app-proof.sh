@@ -27,7 +27,7 @@ LOG="$HERE/vm-app-proof.log"
 touch "$LOG" 2>/dev/null || LOG=/var/tmp/tidegate-app-proof.log
 CTL=/usr/local/libexec/tidegatectl
 STATUS=/var/db/tidegate/status.json
-LOCAL_PORT=8765        # any free port; only this script listens on it
+LOCAL_PORT=            # chosen by the server below: any free port
 TIMED_SECONDS=60       # long enough to probe inside, short enough to wait out
 PUBLIC_IP=1.1.1.1      # by address, so a DNS answer cannot mask a block
 PUBLIC_HOST=www.apple.com
@@ -88,10 +88,14 @@ wait_for() {   # wait_for "plutil-path" value seconds: prints seconds taken
 }
 
 # A tiny localhost server, standing in for a developer's dev server; it
-# accepts many connections (perl), unlike a one-shot nc.
+# accepts many connections (perl), unlike a one-shot nc. Port 0: the
+# kernel picks a free one. A fixed port once met a listener left from an
+# earlier run, which answered once and made every later check fail.
+PORT_FILE="$(mktemp)"
 perl -MIO::Socket::INET -e '
-  my $s = IO::Socket::INET->new(LocalAddr=>"127.0.0.1:'"$LOCAL_PORT"'", Listen=>5, ReuseAddr=>1) or die $!;
-  while (my $c = $s->accept) { print $c "HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok"; close $c }' &
+  my $s = IO::Socket::INET->new(LocalAddr=>"127.0.0.1:0", Listen=>5, ReuseAddr=>1) or die $!;
+  open(my $f, ">", $ARGV[0]); print $f $s->sockport; close $f;
+  while (my $c = $s->accept) { print $c "HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok"; close $c }' "$PORT_FILE" &
 SERVER=$!
 cleanup() {
     kill $SERVER 2>/dev/null
@@ -104,6 +108,8 @@ cleanup() {
 }
 trap cleanup EXIT
 sleep 1
+LOCAL_PORT="$(cat "$PORT_FILE")"
+[[ -n "$LOCAL_PORT" ]] || { echo "the localhost test server did not start" >&2; exit 2; }
 
 say "== 0. before: macOS $(sw_vers -productVersion), phase=$(field phase)"
 expect "public internet reachable before the test" public_ip
@@ -192,13 +198,15 @@ say "== 7. Stopped recently and the watch week (docs/08 §6.7)"
 "$CTL" gate away 5 --commit >/dev/null
 sleep 3
 wait_for gate.open true 10 >/dev/null && pass "open while away in the watch week" || fail "open while away in the watch week"
-[[ "$(launchd_fetch /usr/bin/nscurl -o /dev/null "$PROBE_URL")" == ok ]] \
-    && pass "a launchd job's download goes through while watching" \
-    || fail "a launchd job's download goes through while watching"
-noted=""
-for _ in $(seq 1 10); do noted="$(stopped_field nscurl wouldHave)" && break; sleep 1; done
-[[ "$noted" == true ]] && pass "and it is listed as would-have-stopped" \
-    || fail "and it is listed as would-have-stopped (got '${noted:-nothing}')"
+# perl, not curl: curl is already listed as really stopped (above), and a
+# real refusal outranks a watch note.
+[[ "$(launchd_fetch /usr/bin/perl -MIO::Socket::INET -e "'exit !IO::Socket::INET->new(PeerAddr=>\"example.com:80\",Timeout=>8)'")" == ok ]] \
+    && pass "a launchd job's connection goes through while watching" \
+    || fail "a launchd job's connection goes through while watching"
+noted=no
+for _ in $(seq 1 10); do grep -q '"wouldHave" : true' "$STOPPED" && { noted=yes; break; }; sleep 1; done
+[[ "$noted" == yes ]] && pass "and it is listed as would-have-stopped" \
+    || fail "and it is listed as would-have-stopped"
 "$CTL" gate watch 0 --commit >/dev/null
 wait_for gate.open false 10 >/dev/null && pass "closed again once the watch ends, still away" \
     || fail "closed again once the watch ends, still away"
@@ -218,7 +226,9 @@ pf_table tidegate_dhcp | grep -qF "$server" \
     || fail "the lease's DHCP server (${server:-none}) is in its table"
 expect "the Mac kept its address" has_address
 
+# Readable copies: the originals are root's, and these go back to the host.
 cp /var/log/tidegate-setup.log /var/log/tidegate.log "$(dirname "$LOG")/" 2>/dev/null \
+    && chmod 644 "$(dirname "$LOG")"/tidegate*.log "$LOG" "$REPORT" 2>/dev/null \
     || say "   could not copy the service logs beside $LOG"
 say "== $([[ $FAILED -eq 0 ]] && echo "PROVEN" || echo "$FAILED FAILED"). Log: $LOG"
 exit $(( FAILED > 0 ))

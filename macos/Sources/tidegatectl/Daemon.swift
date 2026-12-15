@@ -484,7 +484,7 @@ func runDaemon(_ options: Options) throws -> Int32 {
         // pause or a schedule replaces them, and records nothing.
         recorder.tick(enabled: state.enabled && gateRules.loaded, open: state.open, at: Date())
         let known = control.knownApps
-        traffic.flush { ProgramLabel.of(pid: $0, knownApps: known) }
+        traffic.flush { ProgramLabel.of(pid: $0, knownApps: known, awaySince: state.awaySince) }
     }
     trafficTimer.resume()
     defer { trafficTimer.cancel() }

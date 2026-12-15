@@ -70,7 +70,26 @@ Closed on 2026-12-14 (see the CHANGELOG):
 | M10 | **Every rebuild or update changes the app's code hash**, so the daemon stops listening to it until it is paired again (the menu offers "Pair", one password) | Low | by design while ad-hoc | A Developer ID makes the pin survive updates |
 | M11 | The screen-lock signal uses the lock screen's long-standing but undocumented notifications (`com.apple.screenIsLocked`) | Low | accepted | Idle time is the fallback if they ever stop |
 
-## Mac: the gate (built 2026-12-14, never run as root)
+## Mac: the gate (built 2026-12-14; first run as root in the VM 2026-12-15)
+
+**VM run, 2026-12-15** (`ops/vm-upgrade-and-prove.sh`, macOS 27.2 guest):
+- **Measured working:**
+  - Set Up's self-test proves the block;
+  - pause, resume, and a timed pause ending within 1 s of its deadline;
+  - the gate rules load, open while present and close once away;
+  - **level 3's refusal path, live:** a launchd job's `curl` was refused
+    and logged, so pflog via BPF, the socket scan and `Gate.decide` work
+    as root (part of G10, L3-b);
+  - the remote-access and DHCP tables fill and empty (part of W1).
+- **Found and fixed:** a long job's new children were refused while away.
+  "Work you started" required the connecting process itself to predate
+  your leaving, so `curl` started by a running `brew install` was not
+  yours. Now the process or any parent below the app counts
+  (`ProcessAttribution.program`).
+- **Not measured, because of the test itself:** localhost (a stale listener
+  held the test's fixed port, now a free one), the opening path while away
+  and the watch week. These need a second run.
+
 
 Closed on 2026-12-14:
 - **G5:** lookups to any resolver; now restricted to the system's own
@@ -145,7 +164,7 @@ the lease's DHCP server and well-known developers (docs/08 §6.6–6.7).
 
 | # | Gap | Severity | Status | Plan |
 |---|---|---|---|---|
-| W1 | **Never run live.** Unmeasured: that the watch week's passes reach the judge (a pass record from `<tidegate_open>`); that Allow takes effect on the next attempt; that a VM and the Mac connect on an untrusted network; SSH in with remote access on | High | needs VM | `docs/08` §11 |
+| W1 | **Partly measured** (VM, 2026-12-15): the remote-access and DHCP tables fill and empty, and Stopped recently lists a refused `curl` without Allow. Unmeasured: that the watch week's passes reach the judge (that run's probe did not connect); that Allow takes effect on the next attempt; a VM and the Mac on an untrusted network; SSH in with remote access on | High | needs VM | A second VM run |
 | W2 | The watch week judges only connections to the internet and Apple's network. On an untrusted network the local network is gated too, so the watch under-reports there (`GOTCHA:` in `BlockedAttempts.swift`) | Low | accepted | n/a |
 | W3 | The watch judges at most five socket scans a second, like the gate, and keeps at most 256 waiting: a burst while away is sampled, not complete. A program gone before its scan is not named | Low | accepted | n/a |
 | W4 | Scheduled scripts and other unsigned code cannot be allowed: their identity is Apple's interpreter (`bash`, `python3`) or nobody's. Run them from Terminal while present (R4), or sign them | Low | by design | n/a |

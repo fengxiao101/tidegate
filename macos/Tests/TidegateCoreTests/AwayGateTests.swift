@@ -187,6 +187,24 @@ final class AwayGateTests: XCTestCase {
         XCTAssertEqual(program(startedAt: nil)?.startedByUser, false, "unknown start: not provably yours")
     }
 
+    func testALongJobsNewChildrenAreStillYours() {
+        // `brew install` left running starts a new curl for each package
+        // (measured in the VM, 2026-12-15: refused under the old rule).
+        let left = start
+        let signers: [pid_t: Signer] = [400: curl, 300: .apple(identifier: "com.apple.ruby"),
+                                         200: .apple(identifier: "com.apple.zsh"), 100: terminal]
+        func program(started: [pid_t: Date]) -> Program? {
+            ProcessAttribution.program(pid: 400, knownApps: known(terminal), awaySince: left,
+                                       signer: { signers[$0] }, ancestry: { _ in [400, 300, 200, 100] },
+                                       startTime: { started[$0] })
+        }
+        let before = left.addingTimeInterval(-600), after = left.addingTimeInterval(60)
+        XCTAssertEqual(program(started: [400: after, 300: before, 200: before, 100: before])?.startedByUser, true,
+                       "brew was running when you left")
+        XCTAssertEqual(program(started: [400: after, 300: after, 200: after, 100: before])?.startedByUser, false,
+                       "a new shell in Terminal after you left (a LaunchAgent's .command) is not yours")
+    }
+
     func testAChildOfAnAppIsJudgedAsItselfNotAsTheApp() {
         // Terminal is responsible for what runs in it, but a script there is
         // not Terminal: R4 (with its was-anyone-here check) decides.

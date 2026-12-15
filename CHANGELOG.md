@@ -6,6 +6,21 @@ will be listed here.
 
 ## Unreleased
 
+### The gate's first run as root (2026-12-15, in a VM)
+
+- **Measured working:** Set Up's self-test, pause and timed pause, the gate
+  opening and closing with presence, and level 3 refusing a launchd job's
+  `curl` live. The remote-access and DHCP tables apply.
+- **Fixed, found by it:** work you started kept going while away only if
+  the very process making the connection predated your leaving, so the
+  `curl` a running `brew install` starts was refused. Now the process or
+  any parent below the app counts. The daily report now judges "started by
+  you" the same way the gate does.
+- **Fixed:** Allow was offered for Apple's general tools (`curl`); it is now
+  for developer-signed programs only.
+- `ops/vm-upgrade-and-prove.sh`: one `sudo` replaces the guest's install
+  with this build and runs the proof.
+
 ### Things keep working (2026-12-15)
 
 - **The watch week**: the first time the gate is turned on, it only

@@ -552,8 +552,12 @@ public final class TrafficCollector: @unchecked Sendable {
 public extension ProgramLabel {
     /// Who a running process is, for the report: its signer, path, and
     /// whether you started it (the same test the gate uses).
-    static func of(pid: pid_t, knownApps: Set<String>) -> ProgramLabel? {
-        guard let program = ProcessAttribution.program(pid: pid, knownApps: knownApps) else { return nil }
+    /// `awaySince` as the gate passes it, so "started by you" in the report
+    /// means what the gate decided by (in the VM, 2026-12-15, the report
+    /// said "yes" for a download the gate had refused as started after).
+    static func of(pid: pid_t, knownApps: Set<String>, awaySince: Date? = nil) -> ProgramLabel? {
+        guard let program = ProcessAttribution.program(pid: pid, knownApps: knownApps, awaySince: awaySince)
+        else { return nil }
         var label = ProgramLabel(program: program, path: ProcessFacts.path(of: pid) ?? "")
         if Rules.isGeneralTool(label) {
             label.runBy = runBy(pid: pid)
