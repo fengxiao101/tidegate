@@ -86,9 +86,20 @@ Closed on 2026-12-14 (see the CHANGELOG):
   your leaving, so `curl` started by a running `brew install` was not
   yours. Now the process or any parent below the app counts
   (`ProcessAttribution.program`).
-- **Not measured, because of the test itself:** localhost (a stale listener
-  held the test's fixed port, now a free one), the opening path while away
-  and the watch week. These need a second run.
+- **Run 3, measured working:**
+  - **level 3's opening path, live:** while away, a download started from
+    Terminal connected in 1 s ("opened … userStarted") while the same
+    download from a launchd job was refused;
+  - **Strict:** closed while present, a Terminal download through with a
+    1 s first-connection wait (S1), a launchd job refused;
+  - localhost through a pause and with the gate on;
+  - the report names a launchd job as what ran `curl` (A9).
+- **Still not measured:** the watch week, and so whether its notes reach
+  Stopped recently. A launchd job from an earlier check outlived its
+  removal and answered the watch's check under the same label. G14 passed
+  in that run but may have been answered by the same job. The proof now
+  gives each job its own label; both need run 4.
+- G20 is not measurable in a VM: it has no Wi-Fi ("router …, wired").
 
 
 Closed on 2026-12-14:
@@ -183,6 +194,7 @@ Built on 2026-12-14. Its live path is gap G10 above.
 | A4 | Connections are counted, not sized: no bytes per program | Low | open | Add `nettop`-style counters if wanted |
 | A5 | The AI paragraph can still be wrong. It is labelled, sits above the computed findings, and never sets the headline; once given evidence lists it mixed ports between findings, so it is given only sentences | Low | accepted | n/a |
 | A7 | Chrome's own resolver and other apps that ask name servers themselves appear in the report (for information) | Low | accepted | n/a |
+| A10 | **The report can disagree with the gate about "started by you".** VM run 3 (2026-12-15): the gate opened a Terminal download as `userStarted` while away and in Strict, and the report labelled the same connections "started by you: no", so it flagged your own download as "connected without you starting it". Enforcement was right; the report was wrong. Both call `ProcessAttribution.program`, with the same apps and the same time you left, so the cause is not yet known | Medium | open (found 2026-12-15) | The proof now saves the report as JSON; compare the labels with the gate's log on the next run |
 
 ## Strict mode (built 2026-12-15, never run as root)
 

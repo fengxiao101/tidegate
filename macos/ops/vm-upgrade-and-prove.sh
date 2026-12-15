@@ -76,5 +76,5 @@ say "== the proof"
 "$HERE/vm-app-proof.sh"
 result=$?
 say "== done (proof exit $result). Logs beside this script; to take them back, as you:"
-say "   cp $HERE/*.log $HERE/*.txt <shared folder>/"
+say "   cp $HERE/*.log $HERE/*.txt $HERE/*.json <shared folder>/"
 exit $result

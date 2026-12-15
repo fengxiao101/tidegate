@@ -32,7 +32,8 @@ TIMED_SECONDS=60       # long enough to probe inside, short enough to wait out
 PUBLIC_IP=1.1.1.1      # by address, so a DNS answer cannot mask a block
 PUBLIC_HOST=www.apple.com
 PROBE_URL=https://example.com
-JOB=app.tidegate.prooftest   # a launchd job: how malware runs, not from you
+JOB=app.tidegate.prooftest   # launchd jobs: how malware runs, not from you
+JOBS_FILE=/var/tmp/tidegate-proof-jobs   # every job's label, for cleanup
 STOPPED=/var/db/tidegate/stopped.json
 KNOWN=/var/db/tidegate/known-apps.json
 
@@ -69,14 +70,25 @@ stopped_field() {
 }
 
 # launchd_fetch TOOL...: run a download as a launchd job (how malware runs,
-# not you) and print "ok" if it connected.
+# not you) and print "ok" if it connected at all within 15 s.
+# GOTCHA: `launchctl submit` restarts a job each time it exits, and in the VM
+# (2026-12-15) one outlived `launchctl remove` and kept answering a later
+# check under the same label. So: a label and output file per job, removal
+# by both commands, and every label kept for the cleanup.
+LAST_JOB_OUT=""
 launchd_fetch() {
-    rm -f /var/tmp/tidegate-prooftest.out
-    launchctl submit -l "$JOB" -o /var/tmp/tidegate-prooftest.out -- \
-        /bin/sh -c "$* >/dev/null 2>&1 && echo ok"
+    local label="$JOB.$RANDOM$RANDOM"
+    local out="/var/tmp/$label.out"
+    echo "$label" >> "$JOBS_FILE"
+    launchctl submit -l "$label" -o "$out" -- /bin/sh -c "$* >/dev/null 2>&1 && echo ok"
     sleep 15
-    launchctl remove "$JOB" 2>/dev/null
-    cat /var/tmp/tidegate-prooftest.out 2>/dev/null
+    stop_job "$label"
+    grep -q ok "$out" 2>/dev/null && echo ok
+    head -c 200 "$out" > /var/tmp/tidegate-last-job.out 2>/dev/null
+}
+stop_job() {
+    launchctl remove "$1" 2>/dev/null
+    launchctl bootout "system/$1" 2>/dev/null
 }
 
 wait_for() {   # wait_for "plutil-path" value seconds: prints seconds taken
@@ -100,7 +112,8 @@ perl -MIO::Socket::INET -e '
 SERVER=$!
 cleanup() {
     kill $SERVER 2>/dev/null
-    launchctl remove "$JOB" 2>/dev/null
+    while read -r label; do stop_job "$label"; done < "$JOBS_FILE" 2>/dev/null
+    rm -f "$JOBS_FILE"
     "$CTL" gate watch 0 --commit >/dev/null 2>&1
     "$CTL" gate remote off --commit >/dev/null 2>&1
     "$CTL" gate strict off --commit >/dev/null 2>&1
@@ -169,15 +182,9 @@ else
 fi
 # The same download, started by launchd rather than by you: how a
 # LaunchAgent — the usual malware foothold — would run it.
-rm -f /var/tmp/tidegate-prooftest.out
-launchctl submit -l "$JOB" -o /var/tmp/tidegate-prooftest.out -- \
-    /usr/bin/curl -s --max-time 12 -o /dev/null -w '%{http_code}' "$PROBE_URL"
-sleep 15
-launchctl remove "$JOB" 2>/dev/null
-result="$(cat /var/tmp/tidegate-prooftest.out 2>/dev/null)"
-[[ "$result" == "000" || -z "$result" ]] \
-    && pass "the same download from a launchd job is refused (got '${result:-nothing}')" \
-    || fail "the same download from a launchd job is refused (got HTTP $result)"
+[[ "$(launchd_fetch /usr/bin/curl -s --max-time 12 -o /dev/null "$PROBE_URL")" == ok ]] \
+    && fail "the same download from a launchd job is refused" \
+    || pass "the same download from a launchd job is refused"
 # G14: Apple's network is a gate decision now, for macOS's own services
 # only. Before 2026-12-15 pf passed 17.0.0.0/8 for every program.
 [[ "$(launchd_fetch /usr/bin/curl -s --max-time 12 -o /dev/null http://17.253.144.10)" == ok ]] \
@@ -196,15 +203,18 @@ say "== 6. the daily report (docs/08 §13)"
 TODAY="$(date +%Y-%m-%d)"
 REPORT="$(dirname "$LOG")/report-$TODAY.txt"
 for _ in $(seq 1 14); do
-    "$CTL" report technical "$TODAY" >"$REPORT" 2>/dev/null && grep -q '"curl"' "$REPORT" && break
+    "$CTL" report technical "$TODAY" >"$REPORT" 2>/dev/null && grep -Eq '["“]curl["”]' "$REPORT" && break
     sleep 5
 done
-grep -q '"curl"' "$REPORT" && pass "the report names curl as a program that connected"     || fail "the report names curl as a program that connected"
+# Quoted either way: the report uses “curly” quotes since 2026-12-15.
+grep -Eq '["“]curl["”]' "$REPORT" && pass "the report names curl as a program that connected"     || fail "the report names curl as a program that connected"
 grep -Eq 'Outbound: [0-9]+ allowed, [1-9][0-9]* refused' "$REPORT" && pass "the report counts refused connections"     || fail "the report counts refused connections"
 grep -q "NOT SEEN:" "$REPORT" && pass "the report says what it cannot see"     || fail "the report says what it cannot see"
-grep -q "run by: started by launchd" "$REPORT" && pass "the report says a launchd job ran curl (A9)" \
+grep -Eq 'run by: ["“]?started by launchd' "$REPORT" && pass "the report says a launchd job ran curl (A9)" \
     || fail "the report says a launchd job ran curl (A9)"
 say "   technical report saved: $REPORT"
+# Every connection's label as recorded: evidence for docs/09 A10.
+"$CTL" report json "$TODAY" > "${REPORT%.txt}.json" 2>/dev/null && chmod 644 "${REPORT%.txt}.json"
 
 say "== 7. Stopped recently and the watch week (docs/08 §6.7)"
 [[ "$(stopped_field curl wouldHave)" == false ]] \
@@ -222,7 +232,7 @@ wait_for gate.open true 10 >/dev/null && pass "open while away in the watch week
 [[ "$(launchd_fetch /usr/bin/perl -MIO::Socket::INET -e "'exit !IO::Socket::INET->new(PeerAddr=>\"example.com:80\",Timeout=>8)'")" == ok ]] \
     && pass "a launchd job's connection goes through while watching" \
     || { fail "a launchd job's connection goes through while watching"
-         say "   job printed: '$(cat /var/tmp/tidegate-prooftest.out 2>/dev/null)'"
+         say "   job printed: '$(cat /var/tmp/tidegate-last-job.out 2>/dev/null)'"
          say "   open table: $(pf_table tidegate_open | tr -s ' \n' ' ')"
          /usr/bin/perl -MIO::Socket::INET -e 'exit !IO::Socket::INET->new(PeerAddr=>"example.com:80",Timeout=>8)' \
              && say "   the same connection run directly, not by launchd: connects" \
