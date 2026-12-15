@@ -33,6 +33,17 @@ import SystemConfiguration
     /// One day's traffic report (AuditReport as JSON), or nil and a
     /// sentence. `day` is yyyy-MM-dd; anything else is refused.
     func auditReport(day: String, reply: @escaping @Sendable (Data?, String?) -> Void)
+    /// "Allow remote access": SSH and Screen Sharing in from anywhere.
+    func setRemoteAccess(_ on: Bool, reply: @escaping @Sendable (String?) -> Void)
+    /// The watch week (docs/08 §6.7): on starts a new one, off ends it now.
+    func setWatching(_ on: Bool, reply: @escaping @Sendable (String?) -> Void)
+    /// "Stopped recently": [StoppedProgram] as JSON, newest first.
+    func stoppedPrograms(reply: @escaping @Sendable (Data?, String?) -> Void)
+    /// Let a listed, signed program through from now on: it joins the apps
+    /// you use. `family` must be on the daemon's own list.
+    func allowProgram(_ family: String, reply: @escaping @Sendable (String?) -> Void)
+    /// Take a program off the list. It stays blocked.
+    func dismissProgram(_ family: String, reply: @escaping @Sendable (String?) -> Void)
 }
 
 public enum ControlChannel {
@@ -143,6 +154,17 @@ public final class ControlClient: @unchecked Sendable {
         call(control, reply)
     }
 
+    /// "Stopped recently", decoded; or nil and a sentence.
+    public func stoppedPrograms(reply: @escaping @Sendable ([StoppedProgram]?, String?) -> Void) {
+        guard let control = daemon(onFailure: { reply(nil, $0) }) else { return }
+        control.stoppedPrograms { data, message in
+            guard let data, let list = try? ReportJSON.decoder().decode([StoppedProgram].self, from: data) else {
+                return reply(nil, message ?? "Tidegate's background service sent an unreadable list.")
+            }
+            reply(list, nil)
+        }
+    }
+
     /// One day's report, decoded; or nil and a sentence.
     public func auditReport(day: String, reply: @escaping @Sendable (AuditReport?, String?) -> Void) {
         guard let control = daemon(onFailure: { reply(nil, $0) }) else { return }
@@ -211,6 +233,7 @@ public final class ControlHandler: NSObject, TidegateControl, @unchecked Sendabl
         public var gateSettings = InstallPaths.gateSettings
         public var quickPause = InstallPaths.quickPause
         public var knownApps = InstallPaths.knownApps
+        public var stoppedPrograms = InstallPaths.stoppedPrograms
         public init() {}
     }
 
@@ -227,6 +250,10 @@ public final class ControlHandler: NSObject, TidegateControl, @unchecked Sendabl
     private let idleSeconds: @Sendable () -> Double?
     private let caller: @Sendable () -> Caller
     private var known: KnownApps
+    /// What the gate stopped lately; the daemon adds, the menu reads and
+    /// allows (StoppedPrograms.swift).
+    public let stopped: StoppedPrograms
+    private let now: @Sendable () -> Date
 
     public init(
         paths: Paths = Paths(),
@@ -235,8 +262,12 @@ public final class ControlHandler: NSObject, TidegateControl, @unchecked Sendabl
         signer: @escaping @Sendable (pid_t) -> Signer? = CodeIdentity.signer(pid:),
         reports: @escaping @Sendable (String) -> AuditReport? = { _ in nil },
         idleSeconds: @escaping @Sendable () -> Double? = PresenceSensor.idleSeconds,
-        caller: @escaping @Sendable () -> Caller = Caller.current
+        caller: @escaping @Sendable () -> Caller = Caller.current,
+        stopped: StoppedPrograms? = nil,
+        now: @escaping @Sendable () -> Date = Date.init
     ) {
+        self.stopped = stopped ?? StoppedPrograms(path: paths.stoppedPrograms)
+        self.now = now
         self.idleSeconds = idleSeconds
         self.caller = caller
         self.paths = paths
@@ -279,7 +310,59 @@ public final class ControlHandler: NSObject, TidegateControl, @unchecked Sendabl
 
     public func setGate(_ on: Bool, reply: @escaping @Sendable (String?) -> Void) {
         if let refusal = refusal(weakens: !on) { return reply(refusal) }
-        changeSettings(reply) { $0.enabled = on }
+        let time = now()
+        changeSettings(reply) { $0.setEnabled(on, now: time) }
+    }
+
+    public func setRemoteAccess(_ on: Bool, reply: @escaping @Sendable (String?) -> Void) {
+        if let refusal = refusal(weakens: on) { return reply(refusal) }
+        changeSettings(reply) { $0.remoteAccess = on }
+    }
+
+    /// Ending the watch early protects sooner: anyone at the screen. A new
+    /// watch lets everything out for a week: administrators only.
+    public func setWatching(_ on: Bool, reply: @escaping @Sendable (String?) -> Void) {
+        if let refusal = refusal(weakens: on) { return reply(refusal) }
+        let until = on ? now().addingTimeInterval(GateSettings.watchSeconds) : nil
+        changeSettings(reply) { $0.watchUntil = until }
+    }
+
+    public func stoppedPrograms(reply: @escaping @Sendable (Data?, String?) -> Void) {
+        if let refusal = refusal(weakens: false) { return reply(nil, refusal) }
+        reply(try? ReportJSON.encoder().encode(stopped.list), nil)
+    }
+
+    /// The program is looked up on the daemon's own list: the menu names
+    /// it, but cannot make anything allowable that the gate did not stop.
+    public func allowProgram(_ family: String, reply: @escaping @Sendable (String?) -> Void) {
+        if let refusal = refusal(weakens: true) { return reply(refusal) }
+        guard let entry = stopped.entry(family: family) else {
+            return reply("Tidegate has no record of stopping that program.")
+        }
+        // Both: `vouched` is from the record, the prefix from the family
+        // itself, so a damaged file cannot allow unsigned code.
+        guard entry.vouched, !entry.family.hasPrefix("unvouched:") else {
+            return reply("\(entry.name) is not signed by a developer Apple knows, so Tidegate "
+                         + "cannot safely let it through. Run it from Terminal while you are here instead.")
+        }
+        // Saved first, kept second: an allow that did not reach the disk
+        // must not be in force either.
+        lock.lock()
+        var next = known
+        next.families.insert(entry.family)
+        let saved = Result { try next.save(to: paths.knownApps) }
+        if case .success = saved { known = next }
+        lock.unlock()
+        if case .failure(let error) = saved { return reply("Could not save the allowed app: \(error)") }
+        stopped.remove(family: family)
+        wake()
+        reply(nil)
+    }
+
+    public func dismissProgram(_ family: String, reply: @escaping @Sendable (String?) -> Void) {
+        if let refusal = refusal(weakens: false) { return reply(refusal) }
+        stopped.remove(family: family)
+        reply(nil)
     }
 
     public func trustCurrentNetwork(_ trust: Bool, reply: @escaping @Sendable (String?) -> Void) {

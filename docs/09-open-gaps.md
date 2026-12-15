@@ -90,7 +90,7 @@ Closed on 2026-12-14:
 | G7 | macOS's background-download helper (`nsurlsessiond`) is allowed while away, so any program can use it | Medium | accepted (`BYPASS:` in `Gate.swift`) | Blocking it would break app updates while away |
 | G8 | Lookups to the system's own resolvers still carry data out (they forward anything) | Low | accepted (`BYPASS:`) | n/a |
 | G10 | **Level 3's live path has never run:**<br>• **L3-a:** does root see every user's pending sockets?<br>• **L3-b:** pflog via BPF: does it attach, and how fast?<br>• **L3-c:** UDP (QUIC, calls): now matched exactly (port and server), so a socket that never called `connect()` is nobody's and is refused while closed; does QUIC then fall back to TCP quickly enough?<br>• the plain `log` rule's behaviour with and without `pflog0` | High | needs VM | `docs/08` §11 |
-| G13 | A Mac plugged straight into a modem whose DHCP server has a public address gets no lease: DHCP answers are accepted only from private and carrier-grade-NAT servers, since "any server" was a tunnel | Low | accepted (`GOTCHA:` in `PfRuleset.swift`) | Learn the actual server (`ipconfig getoption`) into a table |
+| G13 | A Mac plugged straight into a modem whose DHCP server has a public address got no lease: DHCP answers were accepted only from private and carrier-grade-NAT servers. Since 2026-12-15 the lease's own server (`ipconfig getoption IF server_identifier`) is in `<tidegate_dhcp>` too. Until the first lease, a public server is still refused | Low | fixed in code; needs VM | Measure a renewal against a public-address server |
 | G14 | **Apple's network is open to macOS's own services**, not every program (since 2026-12-15): an Apple-signed program in `/System/Library` or `/usr/libexec`, reaching 17.0.0.0/8 or 2620:149::/32. Such a service can still be asked to fetch from Apple's network for another program, as with `nsurlsessiond` (G7). Apple daemons elsewhere would wait while away | Low | narrowed (`BYPASS:` in `Gate.swift`) | Measure in the VM which Apple daemons sync while away (`docs/08` §11) |
 | G15 | **Ownership is read by pid**, so a pid reused between the socket scan and the signature check (milliseconds) would be judged as the new process. Handing a connection to a trusted program while keeping a copy is refused since 2026-12-15: the kernel marks such a socket shared, and a shared socket is nobody's (`SocketScanner.owner`) | Low | narrowed | Network Extension, which sees the flow's audit token |
 | G16 | Malware can still *use* a trusted app as a proxy: have Safari fetch a page with data in its address, or download a file. Inherent to letting apps you use connect | Medium | accepted | Strict narrows it while present; nothing closes it fully |
@@ -98,7 +98,7 @@ Closed on 2026-12-14:
 | G18 | With the menu app stopped, silent audio keeps the gate "present" (G4); the lock is now read by root itself, so locking still closes it | Medium | narrowed | Count attention only while the menu app reports |
 | G20 | A trusted network is recognised by its router's hardware address, its Wi-Fi security and, when macOS shows it, its name (since 2026-12-15). macOS 15+ hides the name from processes without Location permission; if root cannot read it either, a network with the same security type whose router copies the address still counts as trusted | Low | narrowed; needs VM | Measure whether root reads the Wi-Fi name (`docs/08` §11) |
 | G21 | Incoming fragmented UDP replies (large DNS answers, some VPNs) are dropped: pf checks fragments against rules, not state, without `scrub ... reassemble` | Low | needs VM | Add reassembly if the VM shows breakage |
-| G12 | **Virtual machines and Docker on this Mac.** Their traffic arrives on a bridge interface (`bridge100`) and is NAT'd out. Incoming from the VM to the Mac is blocked unless the network is trusted (192.168/16), and while away its NAT'd traffic has no local owner, so it is refused | Medium | open (found 2026-12-15) | Measure in the VM host; likely pass `bridge*` as local plumbing |
+| G12 | **Virtual machines and Docker on this Mac.** Their traffic arrives on a bridge interface (`bridge100`) and is NAT'd out. Since 2026-12-15 the Mac and its VMs reach each other on any network (`<tidegate_vms>`, bridges whose members are all `vmenet`; docs/08 §6.6). Still open: while away a VM's own internet has no program on the Mac that owns it, so it is refused, and Docker with its own userspace proxy is untested | Medium | narrowed; needs VM | Measure where macOS NATs a VM's packets, and whether they can be credited to the VM's app |
 | G11 | **The XPC control channel has never run under launchd** (the Mach service registration, `.privileged` connection, pin, console-user check). It is tested in-process with a real code-signing check | High | needs VM | Same VM session |
 
 ## Mac: engine and earlier phases
@@ -137,6 +137,19 @@ Closed on 2026-12-15 (security review; see the CHANGELOG):
 | B10 | A device with several LAN addresses can still fill the page's 16 slots (each dies in 10 s). Denies the page only, never enforcement | Low | accepted (`BYPASS:` in `ui.py`) | n/a |
 | B11 | A request scoped to several clients survives while any of them is blocked, so a short block on one can carry it into a longer block on another | Low | accepted (`BYPASS:` in `lock.py`) | n/a |
 | B5 | **Never run on real router hardware**; the new `tidegate.init` change is only syntax-checked | High | needs hardware | `docs/06` |
+
+## What keeps things working (built 2026-12-15, never run as root)
+
+The watch week, "Stopped recently" with Allow, VM bridges, remote access,
+the lease's DHCP server and well-known developers (docs/08 §6.6–6.7).
+
+| # | Gap | Severity | Status | Plan |
+|---|---|---|---|---|
+| W1 | **Never run live.** Unmeasured: that the watch week's passes reach the judge (a pass record from `<tidegate_open>`); that Allow takes effect on the next attempt; that a VM and the Mac connect on an untrusted network; SSH in with remote access on | High | needs VM | `docs/08` §11 |
+| W2 | The watch week judges only connections to the internet and Apple's network. On an untrusted network the local network is gated too, so the watch under-reports there (`GOTCHA:` in `BlockedAttempts.swift`) | Low | accepted | n/a |
+| W3 | The watch judges at most five socket scans a second, like the gate, and keeps at most 256 waiting: a burst while away is sampled, not complete. A program gone before its scan is not named | Low | accepted | n/a |
+| W4 | Scheduled scripts and other unsigned code cannot be allowed: their identity is Apple's interpreter (`bash`, `python3`) or nobody's. Run them from Terminal while present (R4), or sign them | Low | by design | n/a |
+| W5 | A well-known developer's whole team is trusted while away, before any of its apps is opened (`Gate.wellKnownTeams`). A signed, trojaned app from one of them would pass, as it would once opened anyway (R5) | Low | accepted | Keep the list short |
 
 ## The "smart away" gate (level 3)
 

@@ -26,10 +26,11 @@ public struct PfctlError: Error, CustomStringConvertible {
 /// package and an untestable one would be a claim, not a fact.
 /// The gate's one fast operation, apart from PfLoader so fakes that do not
 /// care about the gate need not implement it.
+/// Writes the gate's pf tables (PfRuleset.buildGate reads them). One call
+/// per table: GateController.State.tables says what each should hold.
 public protocol GateSwitch: Sendable {
-    func setGate(open: Bool) throws
-    func setLocalNetwork(trusted: Bool) throws
-    func setResolvers(_ addresses: [String]) throws
+    /// Replace `table`'s contents with `addresses`; empty empties it.
+    func fill(_ table: String, with addresses: [String]) throws
 }
 
 public protocol PfLoader: Sendable {
@@ -165,21 +166,6 @@ public struct Pfctl: PfLoader, GateSwitch, AwayRules, Sendable {
         return true
     }
 
-    /// Fill or empty the gate's table (PfRuleset.gateTable). One kernel
-    /// call, no reload: this runs on the user's first key press after a
-    /// quiet spell, and must finish before their click.
-    public func setGate(open: Bool) throws {
-        try fill(PfRuleset.gateTable, with: open ? PfRuleset.gateOpenAddresses : [])
-    }
-
-    /// Open the local network (trusted) or gate it like the internet.
-    public func setLocalNetwork(trusted: Bool) throws {
-        try fill(PfRuleset.lanTable, with: trusted ? PfRuleset.privateRanges : [])
-    }
-
-    public func setResolvers(_ addresses: [String]) throws {
-        try fill(PfRuleset.resolverTable, with: addresses)
-    }
 
     /// AwayRules: replace the per-connection sub-ruleset, checked first. A
     /// few rules, so a reload is one small pfctl call.
@@ -195,7 +181,10 @@ public struct Pfctl: PfLoader, GateSwitch, AwayRules, Sendable {
         }
     }
 
-    private func fill(_ table: String, with addresses: [String]) throws {
+    /// GateSwitch. One kernel call, no reload: filling the gate's table runs
+    /// on the user's first key press after a quiet spell, and must finish
+    /// before their click.
+    public func fill(_ table: String, with addresses: [String]) throws {
         if dryRun { return }
         let base = ["-a", PfRuleset.anchor, "-t", table]
         let arguments = addresses.isEmpty

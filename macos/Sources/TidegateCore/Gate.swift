@@ -151,6 +151,27 @@ public enum Gate {
     /// General tools (`curl`, `python3`, `osascript`) live in /usr/bin.
     public static let systemServiceFolders = ["/System/Library/", "/usr/libexec/"]
 
+    /// Developers whose background helpers (updaters, sync) may connect
+    /// while you are away before you have opened any of their apps, which
+    /// R5 otherwise needs. By team, as `codesign -dv` printed it from their
+    /// apps on 2026-12-15 (docs/01 §26). A team is a company, and only it
+    /// can sign as it; a short list, because each entry is trust given
+    /// without asking.
+    /// BYPASS: the whole team passes while away, so a trojaned app of
+    /// theirs would too, as it would once opened anyway (docs/09, W5).
+    public static let wellKnownTeams: [String: String] = [
+        "EQHXZ8M8AV": "Google",
+        "UBF8T346G9": "Microsoft",
+        "BJ4HAAB9B3": "Zoom",
+    ]
+
+    /// R5: an app you have used, or one from a well-known developer.
+    static func isKnown(_ signer: Signer, _ context: GateContext) -> Bool {
+        guard signer.isVouched else { return false }
+        if case .developer(let team, _) = signer, wellKnownTeams[team] != nil { return true }
+        return context.knownApps.contains(signer.family)
+    }
+
     /// Learn an app the user brought to the front (R5's list). Unvouched
     /// code is never remembered: it works while in front, never behind.
     public static func remember(_ frontmost: Signer, in known: inout Set<String>) {
@@ -185,7 +206,7 @@ public enum Gate {
         if app.startedByUser || process.startedByUser {
             return .allow(.userStarted)
         }
-        if app.signer.isVouched, context.knownApps.contains(app.signer.family) {
+        if isKnown(app.signer, context) {
             if context.strictAway && context.presence == .away { return .deny(.awayStrict) }
             return .allow(.knownApp)
         }

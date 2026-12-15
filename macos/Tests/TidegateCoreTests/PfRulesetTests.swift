@@ -358,3 +358,36 @@ final class PfAnchorReferenceTests: XCTestCase {
         XCTAssertNoThrow(try Pfctl().configReferencesAnchor())
     }
 }
+
+// MARK: - What keeps things working (docs/08 §6.6)
+
+extension PfRulesetTests {
+    func testVirtualMachinesPassOnlyOnTheirOwnBridges() throws {
+        let vmRules = ruleLines(PfRuleset.buildGate(policy: try policy())).filter { $0.contains("<tidegate_vms>") && !$0.hasPrefix("table") }
+        XCTAssertEqual(vmRules.count, 2, "\(vmRules)")
+        // A packet on Wi-Fi claiming a VM's address must match nothing.
+        XCTAssertTrue(vmRules.allSatisfy { $0.contains(" on { bridge100, bridge101, bridge102, bridge103 } ") },
+                      "\(vmRules)")
+    }
+
+    func testRemoteAccessOpensOnlyItsTwoPortsAndOnlyThroughItsTable() throws {
+        let lines = ruleLines(PfRuleset.buildGate(policy: try policy()))
+        let remote = lines.filter { $0.contains("<tidegate_remote>") && !$0.hasPrefix("table") }
+        XCTAssertEqual(remote, ["pass in log quick proto tcp from <tidegate_remote> to any port { 22, 5900 } keep state"])
+        let remoteAt = try XCTUnwrap(lines.firstIndex(of: remote[0]))
+        let blockIn = try XCTUnwrap(lines.firstIndex(of: "block drop in log quick all"))
+        XCTAssertLessThan(remoteAt, blockIn, "quick: it must come before the incoming block")
+    }
+
+    func testTheLeasesOwnDhcpServerIsReachable() throws {
+        let dhcp = ruleLines(PfRuleset.buildGate(policy: try policy())).filter { $0.contains("port 67") }
+        XCTAssertTrue(dhcp.allSatisfy { $0.contains("<tidegate_dhcp>") }, "a modem with a public DHCP server (G13): \(dhcp)")
+    }
+
+    func testEveryTableTheControllerWritesIsDeclared() throws {
+        let lines = ruleLines(PfRuleset.buildGate(policy: try policy()))
+        for table in GateController.State().tables {
+            XCTAssertTrue(lines.contains("table <\(table.name)> persist"), "pf would refuse to fill <\(table.name)>")
+        }
+    }
+}

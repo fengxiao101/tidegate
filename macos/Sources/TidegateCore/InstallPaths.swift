@@ -54,6 +54,8 @@ public enum InstallPaths {
     public static let gateSettings = "/var/db/tidegate/gate.json"
     /// Apps the user has brought to the front, which may sync while away.
     public static let knownApps = "/var/db/tidegate/known-apps.json"
+    /// Programs the gate stopped lately, for the menu (StoppedPrograms.swift).
+    public static let stoppedPrograms = "/var/db/tidegate/stopped.json"
     /// One file a day of recorded traffic, for the daily report
     /// (TrafficRecord.swift). Root only: it is a browsing history.
     public static let trafficDirectory = "/var/db/tidegate/traffic"

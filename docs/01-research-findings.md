@@ -1210,3 +1210,37 @@ address alone.
   protection for every program on the Mac.
 - So the fingerprint is router address + security type + name when shown.
   Whether root sees the name is a VM measurement.
+
+## 26. What keeps things working: VMs, DHCP, teams, pf syntax (2026-12-15)
+
+For docs/08 §6.6. All measured on this Mac (macOS 27.2) as an ordinary
+user, with nothing loaded into pf.
+
+- **`pfctl -n -f -` parses without root.** It prints its "-f could flush"
+  warning and exits 0 for a good ruleset, and exits 1 with
+  `stdin:1: syntax error` for a bad one. The Mac tests already rely on this
+  (`PfRulesetTests`); it is also how each rule below was checked before
+  it was written into code.
+- **An interface that does not exist parses.** `pass quick on bridge101 all`
+  and `on nosuchif99` both exit 0 with no warning, so the gate can name
+  `bridge100`–`bridge103` before any VM has made them. pf.conf(5) also
+  accepts interface group names, but macOS's `ifconfig` shows no `groups:`
+  line, so naming each bridge is the reliable form.
+- **A table can sit inside an address list**:
+  `to { 255.255.255.255, 10.0.0.0/8, <tidegate_dhcp> } port 67` parses.
+- **A VM's network.** With a VM running (Virtualization.framework, via
+  VirtualBuddy), `ifconfig` shows `bridge100` with `inet 192.168.64.1
+  netmask 0xffffff00`, a ULA `inet6 fd…/64` and `member: vmenet0 flags=…
+  VIRTIO`. `vmenet0` is the VM's end. Internet Sharing also uses
+  `bridge100`, with physical interfaces as members, so "all members are
+  `vmenet`" is what tells a VM's bridge from shared devices.
+- **The lease's DHCP server.** `ipconfig getoption en0 server_identifier`
+  prints the server's address (`192.168.1.1` here), as an ordinary user.
+  Option 54 of the lease, so it is the server that actually answered.
+- **Signing teams**, from `codesign -dv --verbose=2` on the installed apps:
+  - Google Chrome: `Developer ID Application: Google LLC (EQHXZ8M8AV)`;
+  - Microsoft Word: `Developer ID Application: Microsoft Corporation (UBF8T346G9)`;
+  - zoom.us: `Developer ID Application: Zoom Communications, Inc. (BJ4HAAB9B3)`.
+
+  Other vendors' team IDs were not on this Mac, so they are not in
+  `Gate.wellKnownTeams`: nothing there is written from memory.

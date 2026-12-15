@@ -119,10 +119,13 @@ and any difference left.
 | Printers, scanners, NAS, Time Machine to a NAS | R2 | Same on trusted networks | Same on trusted networks |
 | VPN | R5; an open tunnel never closes | Same | Same |
 | Captive Wi-Fi login (hotel, airport) | R3 | Same | n/a |
-| Remote access *into* this Mac (SSH, Screen Sharing) | incoming is blocked | **Blocked from the internet**; fine on a trusted network | Same |
+| Remote access *into* this Mac (SSH, Screen Sharing) | incoming is blocked unless "Allow remote access" is on (§6.6) | **Blocked from the internet** by default; fine on a trusted network | Same |
+| A VM on this Mac (UTM, Lima, VirtualBuddy) talking to the Mac | VM bridges (§6.6) | Same | Same |
+| A VM's own internet | NAT'd by macOS; no program on the Mac owns it | Same | **Blocked** (G12) |
+| A Mac plugged straight into a modem | the lease's own DHCP server (§6.6) | Same | Same |
 | Hosting (game server, torrent seeding) | incoming is blocked | **Blocked** | **Blocked** |
-| A newly installed app's helper, before you have opened the app | not R5 yet | Same | **Blocked** until you open the app once |
-| Scheduled scripts you wrote (cron, launchd jobs) | not R4/R5 | Same | **Blocked** |
+| A newly installed app's helper, before you have opened the app | not R5 yet, unless from a well-known developer (§6.6) | Same | **Blocked** until you open the app once, or Allow it (§6.7) |
+| Scheduled scripts you wrote (cron, launchd jobs) | not R4/R5, and cannot be allowed (§6.7) | Same | **Blocked** |
 
 Bold marks a difference a user could notice. While you are present there
 is none, apart from incoming connections. While you are away there is none
@@ -249,6 +252,58 @@ What it adds:
   turn it on.
 - The daily report counts the refusals while present.
 
+### 6.6 What keeps things working (built 2026-12-15)
+
+Four fixes for the breakages §5 used to list, each a pf table the daemon
+fills, like the trusted network's, so nothing reloads when they change:
+
+- **Virtual machines** (`<tidegate_vms>`). The daemon finds bridges
+  `bridge100`–`bridge103` whose members are all `vmenet` interfaces (a VM's
+  end of the link) and puts their networks in the table. The Mac and its
+  VMs may then reach each other on any network, on those bridges only, so
+  a packet on Wi-Fi claiming a VM's address matches nothing. Internet
+  Sharing also uses `bridge100`, with real devices as members; those are
+  strangers and are left out. A VM's own internet is still NAT'd out with
+  no program on the Mac that owns it, so it waits while you are away (G12).
+- **Remote access** (`<tidegate_remote>`). "Allow remote access" in the
+  menu, off by default, lets SSH (22) and Screen Sharing (5900) connect in
+  from anywhere. Turning it on asks first and needs an administrator.
+- **The lease's DHCP server** (`<tidegate_dhcp>`): the server that gave
+  this Mac its address (`ipconfig getoption IF server_identifier`). A Mac
+  plugged straight into a modem with a public DHCP server now renews (G13).
+- **Well-known developers** (`Gate.wellKnownTeams`): Google, Microsoft and
+  Zoom, by signing team. Their helpers (updaters, sync) may connect while
+  away before any of their apps has been opened. A short list, because each
+  entry is trust given without asking.
+
+### 6.7 The watch week, and "Stopped recently" (built 2026-12-15)
+
+**The watch week.** The first time the gate is turned on, it watches for a
+week (`GateSettings.watchUntil`) instead of blocking:
+- outgoing connections are open even while you are away;
+- incoming connections are still refused, and name lookups still go only
+  to the system's resolvers;
+- every new connection made while you are away is judged by the same
+  `Gate.decide`, and what it would have refused is noted.
+
+The menu says "Watching until …" with **Start Protecting Now**, which
+anyone at the screen may press. Starting another week needs an
+administrator, since it lets everything out. Turning the gate off and on
+again does not start one.
+
+**Stopped recently.** The menu lists every program the gate refused (or,
+watching, would have), newest first, with how often and when
+(`StoppedPrograms.swift`, at most 40, forgotten after 8 days). Each row has:
+- **Allow**, for signed programs only: it joins the apps you use (R5). The
+  daemon looks the program up on its own list, so the menu cannot allow
+  anything the gate did not stop. Administrators only.
+- **×**, to keep it blocked and take it off the list.
+
+Unsigned programs are never offered Allow. A signature is all that tells
+them from malware. Scheduled scripts run as Apple's `bash` or `python3`,
+so they cannot be allowed either; run them from Terminal while you are
+here (R4), or sign them.
+
 ## 7. Trusted networks
 
 The local network is open (R2) only on networks you mark as trusted, such as
@@ -294,13 +349,17 @@ switch is the attack surface.
 - The menu bar icon: on, off, or a problem.
 - One "Trust this network?" question per new network.
 - One small option, "Strict", under the main switch (§6.5), with its delay
-  warning.
+  warning, and one for remote access (§6.6).
+- In the first week, a note that it is only watching (§6.7).
+- "Stopped recently" (§6.7): a list in the menu, never a pop-up.
 - One notification a morning: the daily report (§13). macOS asks once
   whether Tidegate may send notifications.
 - Nothing else. No per-app prompts, no slow first click, no dropped calls.
 
 If the gate ever blocks something a user was doing, that is a bug to fix in
-R1–R6, not a prompt to add.
+R1–R6, not a prompt to add. The stopped list is where such a bug shows
+itself, so it can be fixed, and where a person can let a signed program
+through meanwhile.
 
 ## 10. Build plan
 
@@ -317,6 +376,7 @@ root; that is §11.
 | 6 | Watchdog keeps the incoming block but opens the gate if the daemon dies | built |
 | 6a | Strict, optional (§6.5): closed while present too, servers opened on demand for the app in front; helpers judged as their responsible app | built |
 | 6b | The daily traffic report (§13): pf logs every connection, attribution, fixed rules, two versions, on-device AI summary, morning notification | built: `TrafficRecord.swift`, `AuditReport.swift`, `DailyReport.swift` |
+| 6c | What keeps things working (§6.6): VMs, remote access, the lease's DHCP server, well-known developers. The watch week and "Stopped recently" with Allow (§6.7) | built |
 | 7 | **The VM run** (§11), then a notarized release if Tidegate is shared | next |
 
 ## 11. To measure in the VM
@@ -344,6 +404,9 @@ By hand, or by reading logs:
 - The XPC channel under launchd, and "Pair" after a rebuild (G11).
 - Strict (§6.5, gap S1): browse in Safari and Chrome with it on, and time
   page loads against it off.
+- §6.6–6.7 (gap W1): a VM and the Mac reach each other on an untrusted
+  network; SSH in with remote access on and off; the watch week lists a
+  LaunchAgent's connection while away; Allow lets it through.
 - The daily report (§13, gap A1): records appear with programs named,
   `tidegatectl report technical DAY` matches what was done, the CPU cost
   of logging every connection while browsing, and the morning

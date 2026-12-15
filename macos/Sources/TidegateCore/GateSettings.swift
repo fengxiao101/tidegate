@@ -30,17 +30,35 @@ public struct GateSettings: Codable, Equatable, Sendable {
     /// connection let through on demand for what you are using. Costs about
     /// a second on each new connection, which the menu warns about first.
     public var strictWhilePresent: Bool
+    /// "Allow remote access": SSH and Screen Sharing may connect in from
+    /// anywhere (PfRuleset.remoteTable). Off by default.
+    public var remoteAccess: Bool
+    /// Watching (docs/08 §6.7): until then the gate blocks nothing going out
+    /// and only notes what it would have stopped while you were away.
+    public var watchUntil: Date?
+    /// When the first watch began. Set once, so only the first time the gate
+    /// is turned on starts one.
+    public var watchStarted: Date?
+
+    /// A week: long enough to meet the weekly jobs (backups, updates, a
+    /// Sunday sync), short enough that it is still remembered as "the start".
+    public static let watchSeconds: TimeInterval = 7 * 24 * 3600
 
     public init(enabled: Bool = false, trustedNetworks: [NetworkFingerprint] = [], strictAway: Bool = false,
-                strictWhilePresent: Bool = false) {
+                strictWhilePresent: Bool = false, remoteAccess: Bool = false,
+                watchUntil: Date? = nil, watchStarted: Date? = nil) {
         self.enabled = enabled
         self.trustedNetworks = trustedNetworks
         self.strictAway = strictAway
         self.strictWhilePresent = strictWhilePresent
+        self.remoteAccess = remoteAccess
+        self.watchUntil = watchUntil
+        self.watchStarted = watchStarted
     }
 
     enum CodingKeys: String, CodingKey {
         case version, enabled, trustedNetworks, strictAway, forceAwayUntil, strictWhilePresent
+        case remoteAccess, watchUntil, watchStarted
     }
 
     /// Written out so a file from before a setting existed still reads: a
@@ -56,6 +74,23 @@ public struct GateSettings: Codable, Equatable, Sendable {
         strictAway = try keys.decode(Bool.self, forKey: .strictAway)
         forceAwayUntil = try keys.decodeIfPresent(Date.self, forKey: .forceAwayUntil)
         strictWhilePresent = try keys.decodeIfPresent(Bool.self, forKey: .strictWhilePresent) ?? false
+        remoteAccess = try keys.decodeIfPresent(Bool.self, forKey: .remoteAccess) ?? false
+        watchUntil = try keys.decodeIfPresent(Date.self, forKey: .watchUntil)
+        watchStarted = try keys.decodeIfPresent(Date.self, forKey: .watchStarted)
+    }
+
+    /// Watching now: on, and the watch has not ended.
+    public func watching(at now: Date) -> Bool {
+        enabled && (watchUntil.map { $0 > now } ?? false)
+    }
+
+    /// Turn the gate on or off. The first time on starts the watch week, so
+    /// a new install learns what this Mac does before it stops anything.
+    public mutating func setEnabled(_ on: Bool, now: Date) {
+        enabled = on
+        guard on, watchStarted == nil else { return }
+        watchStarted = now
+        watchUntil = now.addingTimeInterval(Self.watchSeconds)
     }
 
     /// Missing means never set up: the gate is off, which is also what the
@@ -191,6 +226,94 @@ public enum NetworkIdentity {
             found.append(value)
         }
         return found
+    }
+
+    /// The DHCP server that gave the default interface its lease, as the
+    /// lease names it (option 54, "server_identifier"). IPv4 only: DHCPv6
+    /// answers come from link-local addresses, which always pass.
+    public static func dhcpServers() -> [String] {
+        guard let route = defaultGateway(fromRoute: run("/sbin/route", ["-n", "get", "default"])) else { return [] }
+        let answer = run("/usr/sbin/ipconfig", ["getoption", route.interface, "server_identifier"])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        var v4 = in_addr()
+        return inet_pton(AF_INET, answer, &v4) == 1 ? [answer] : []
+    }
+
+    /// Networks of this Mac's own virtual machines, from `ifconfig`.
+    public static func virtualMachineNetworks() -> [String] {
+        virtualMachineNetworks(fromIfconfig: run("/sbin/ifconfig", []))
+    }
+
+    /// A VM bridge's networks as CIDR ("192.168.64.0/24"), from `ifconfig`
+    /// output. Only bridge100–103 whose members are all `vmenet` (a VM's
+    /// end): Internet Sharing uses bridge100 too, with real devices as
+    /// members, and those are strangers. Link-local is left out: it always
+    /// passes.
+    static func virtualMachineNetworks(fromIfconfig output: String) -> [String] {
+        var networks: [String] = []
+        for block in interfaceBlocks(output) where (100...103).map({ "bridge\($0)" }).contains(block.name) {
+            let members = block.lines.compactMap { field("member:", in: $0) }
+            guard !members.isEmpty, members.allSatisfy({ $0.hasPrefix("vmenet") }) else { continue }
+            for line in block.lines {
+                if let network = ipv4Network(line) ?? ipv6Network(line) { networks.append(network) }
+            }
+        }
+        return networks
+    }
+
+    /// `ifconfig` output split per interface: a line starting in column 0
+    /// ("bridge100: flags=…") begins one.
+    private static func interfaceBlocks(_ output: String) -> [(name: String, lines: [String])] {
+        var blocks: [(name: String, lines: [String])] = []
+        for line in output.split(separator: "\n").map(String.init) {
+            if let first = line.first, !first.isWhitespace, let colon = line.firstIndex(of: ":") {
+                blocks.append((String(line[..<colon]), []))
+            } else if !blocks.isEmpty {
+                blocks[blocks.count - 1].lines.append(line.trimmingCharacters(in: .whitespaces))
+            }
+        }
+        return blocks
+    }
+
+    /// The word after `label` on a line that starts with it.
+    private static func field(_ label: String, in line: String) -> String? {
+        let words = line.split(separator: " ")
+        guard words.first.map(String.init) == label, words.count > 1 else { return nil }
+        return String(words[1])
+    }
+
+    /// "inet 192.168.64.1 netmask 0xffffff00 …" -> "192.168.64.0/24".
+    static func ipv4Network(_ line: String) -> String? {
+        let words = line.split(separator: " ").map(String.init)
+        guard words.first == "inet", words.count >= 4, words[2] == "netmask", words[3].hasPrefix("0x"),
+              let mask = UInt32(words[3].dropFirst(2), radix: 16) else { return nil }
+        var address = in_addr()
+        guard inet_pton(AF_INET, words[1], &address) == 1 else { return nil }
+        let network = UInt32(bigEndian: address.s_addr) & mask
+        let bytes = [24, 16, 8, 0].map { String((network >> $0) & 0xff) }
+        return bytes.joined(separator: ".") + "/\(mask.nonzeroBitCount)"
+    }
+
+    /// "inet6 fd2a:…:e632 prefixlen 64 …" -> "fd2a:d18d:f71a:6e4::/64".
+    /// nil for link-local (fe80::/10, which always passes).
+    static func ipv6Network(_ line: String) -> String? {
+        let words = line.split(separator: " ").map(String.init)
+        guard words.first == "inet6", words.count >= 4, words[2] == "prefixlen",
+              let length = Int(words[3]), (8...128).contains(length) else { return nil }
+        var address = in6_addr()
+        let text = String(words[1].split(separator: "%").first ?? "")
+        guard inet_pton(AF_INET6, text, &address) == 1 else { return nil }
+        var bytes = withUnsafeBytes(of: address) { Array($0) }
+        if bytes[0] == 0xfe && bytes[1] & 0xc0 == 0x80 { return nil }
+        for index in bytes.indices {
+            let keep = max(0, min(8, length - index * 8))
+            bytes[index] &= keep == 8 ? 0xff : UInt8(truncatingIfNeeded: 0xff << (8 - keep))
+        }
+        withUnsafeMutableBytes(of: &address) { $0.copyBytes(from: bytes) }
+        var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+        guard inet_ntop(AF_INET6, &address, &buffer, socklen_t(buffer.count)) != nil else { return nil }
+        let printed = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+        return String(decoding: printed, as: UTF8.self) + "/\(length)"
     }
 
     static func isAddress(_ text: String) -> Bool {

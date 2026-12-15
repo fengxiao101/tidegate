@@ -199,8 +199,35 @@ public enum PfRuleset {
         "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16",
         "224.0.0.0/4", "255.255.255.255", "fc00::/7", "fe80::/10", "ff00::/8",
     ]
-    /// Where a DHCP server may be: private ranges and carrier-grade NAT.
-    static let dhcpServers = "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10"
+    /// Where a DHCP server may be: private ranges and carrier-grade NAT,
+    /// plus the one this network's lease named (`dhcpTable`).
+    static let dhcpServers = "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, <\(dhcpTable)>"
+
+    /// pf table: the DHCP server that gave this Mac its lease (`ipconfig
+    /// getoption IF server_identifier`), so a Mac plugged straight into a
+    /// modem whose server has a public address still renews (docs/09, G13).
+    /// BYPASS: one more address for the DHCP channel, but only the one the
+    /// network itself named, not any server a program picks.
+    public static let dhcpTable = "tidegate_dhcp"
+
+    /// pf table: networks of this Mac's own virtual machines (UTM, Lima,
+    /// Docker with vmnet), found on bridges whose members are all `vmenet`
+    /// interfaces (NetworkIdentity.virtualMachineNetworks). Without it a VM
+    /// and its Mac could reach each other only on a trusted network (G12).
+    public static let vmTable = "tidegate_vms"
+    /// The bridges macOS makes for VM networks: bridge100 upward (measured
+    /// 2026-12-15: bridge100 with member vmenet0). Rules name them, so a
+    /// packet on Wi-Fi claiming a VM's address matches nothing. A name that
+    /// does not exist yet parses and matches nothing (pfctl -n, measured).
+    static let vmBridges = "{ " + (100...103).map { "bridge\($0)" }.joined(separator: ", ") + " }"
+
+    /// pf table: the whole internet while "Allow remote access" is on, empty
+    /// otherwise, like `gateTable`. Off by default: incoming is the one
+    /// thing the gate always refuses.
+    public static let remoteTable = "tidegate_remote"
+    /// SSH (Remote Login) and Screen Sharing: the two ways into a Mac that
+    /// System Settings > Sharing offers and people use from afar.
+    static let remoteAccessPorts = "{ 22, 5900 }"
 
     /// The sub-ruleset (an anchor inside ours) holding one rule per
     /// connection the gate let through while closed (AwayGate.swift). Not a
@@ -265,11 +292,9 @@ public enum PfRuleset {
             "pass out quick inet6 to fe80::/10 keep state",
             "# Bonjour (mDNS), multicast only, both ways.",
             bothWays("proto udp from any to { 224.0.0.251, ff02::fb } port 5353"),
-            "# DHCP: asks go to the broadcast address or a private server; answers",
-            "# come only from private servers. Any server at all would be a two-way",
-            "# UDP channel for any program that binds port 68.",
-            "# GOTCHA: a Mac plugged straight into a modem whose DHCP server has a",
-            "# public address gets no lease; turn Tidegate off there (docs/09, G13).",
+            "# DHCP: asks go to the broadcast address, a private server or the one",
+            "# this lease named; answers come only from those. Any server at all",
+            "# would be a two-way UDP channel for any program that binds port 68.",
             "pass out quick inet proto udp from any port 68 to { 255.255.255.255, \(dhcpServers) } port 67 no state",
             "pass in quick inet proto udp from { \(dhcpServers), 169.254.0.0/16 } port 67 to any port 68 no state",
             "pass out quick inet6 proto udp from any port 546 to ff02::1:2 port 547 no state",
@@ -282,9 +307,23 @@ public enum PfRuleset {
             "pass out quick to <\(lanTable)> no state",
             "pass in quick from <\(lanTable)> no state",
         ]
+        // A VM's traffic to the internet also arrives here first; passing
+        // it in is right, since its way out (on Wi-Fi) is gated like any
+        // other. BYPASS: a VM can connect to services on this Mac. It is
+        // software the user chose to run, on this Mac.
+        let virtualMachines = [
+            "# This Mac's own virtual machines, on their bridges only (G12).",
+            "pass out quick on \(vmBridges) to <\(vmTable)> keep state",
+            "pass in quick on \(vmBridges) from <\(vmTable)> to any keep state",
+        ]
+        let remoteAccess = [
+            "# Remote Login and Screen Sharing from anywhere, only while <\(remoteTable)>",
+            "# is filled (the menu's \"Allow remote access\", off by default).",
+            "pass in log quick proto tcp from <\(remoteTable)> to any port \(remoteAccessPorts) keep state",
+        ]
         return render(
             header("Mode: on-demand gate — open only while the table <\(gateTable)> is filled.")
-            + [gateTable, lanTable, resolverTable].map { "table <\($0)> persist" }
+            + [gateTable, lanTable, resolverTable, dhcpTable, vmTable, remoteTable].map { "table <\($0)> persist" }
             + ["# This Mac itself, and AirDrop's own links."] + ownLinks
             + [
                 "# Name lookups to the system's resolvers only, on any network: any",
@@ -296,6 +335,8 @@ public enum PfRuleset {
             + neighbours
             + ["# The local network, only while <\(lanTable)> is filled (a trusted network)."]
             + trusted
+            + virtualMachines
+            + remoteAccess
             + [
                 "# While closed: single connections the gate allowed, one rule each.",
                 "# Apple's network is among them, for macOS's own services only (G14).",

@@ -71,7 +71,7 @@ final class QuickPauseTests: XCTestCase {
             if case .success = result { XCTFail("a named pipe was accepted") }
             refused.fulfill()
         }
-        wait(for: [refused], timeout: 2)
+        wait(for: [refused], timeout: Fixtures.asyncDeadline)
     }
 
     func testLinksAreRefusedSoRootCannotBePointedElsewhere() throws {
@@ -99,7 +99,7 @@ final class QuickPauseTests: XCTestCase {
 
         QuickPauseRequest.notifyService()
         // Block this thread like the daemon does: no run loop turns here.
-        XCTAssertEqual(woke.wait(timeout: .now() + 2), .success)
+        XCTAssertEqual(woke.wait(timeout: .now() + Fixtures.asyncDeadline), .success)
     }
 
     // MARK: what a daemon tick reports to the menu

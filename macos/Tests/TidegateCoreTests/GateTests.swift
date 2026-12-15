@@ -153,3 +153,21 @@ final class GateTests: XCTestCase {
                        .awayStrict)
     }
 }
+
+// MARK: - Well-known developers (docs/08 §6.6)
+
+extension GateTests {
+    func testAWellKnownDevelopersHelperSyncsWhileAwayBeforeItsAppIsOpened() {
+        let googleUpdater = Signer.developer(team: "EQHXZ8M8AV", identifier: "com.google.GoogleUpdater")
+        XCTAssertEqual(decide(app: googleUpdater, present: false).reason, .knownApp)
+        XCTAssertEqual(decide(app: dropboxHelper, present: false).reason, .unknownProgram,
+                       "any other developer still needs one of its apps opened first")
+        XCTAssertEqual(decide(app: googleUpdater, present: false, strict: true).reason, .awayStrict,
+                       "Strict-away holds them back like any app you use")
+    }
+
+    func testAWellKnownTeamCannotBeClaimedWithoutItsSignature() {
+        // Unvouched code names itself; only a developer signature carries a team.
+        XCTAssertEqual(decide(app: .unvouched(identifier: "EQHXZ8M8AV"), present: false).reason, .unknownProgram)
+    }
+}

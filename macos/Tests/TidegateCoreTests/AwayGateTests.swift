@@ -331,3 +331,24 @@ final class AwayGateTests: XCTestCase {
         XCTAssertEqual(table.servers, ["10.255.255.1"])
     }
 }
+
+// MARK: - The watch week
+
+extension AwayGateTests {
+    func testWatchingJudgesButOpensNothing() {
+        let table = FakeAwayRules(), opener = AwayOpener(rules: table)
+        let outcomes = opener.handle(
+            [attempt(5000)], context: away([]), watching: true, now: start,
+            scan: { [self.socket(10, 5000)] }, attribute: { _ in Parties(Program(signer: self.agent)) }
+        )
+        XCTAssertEqual(outcomes.first?.verdict?.reason, .unknownProgram, "noted as would-have-stopped")
+        XCTAssertEqual(outcomes.first?.parties, Parties(Program(signer: agent)), "and by whom, for the menu")
+        XCTAssertEqual(outcomes.first?.pid, 10)
+        let allowed = opener.handle(
+            [attempt(5001)], context: away(known(dropbox)), watching: true, now: start.addingTimeInterval(1),
+            scan: { [self.socket(11, 5001)] }, attribute: { _ in Parties(Program(signer: self.dropbox)) }
+        )
+        XCTAssertEqual(allowed.first?.verdict?.allowed, true)
+        XCTAssertEqual(table.loads, 0, "pf already let it through: no rule to add")
+    }
+}

@@ -83,11 +83,17 @@ func tick(
 /// longer closing when you leave. The menu shows the service not responding.
 func degradeGate() {
     let pf = Pfctl()
+    let settings = GateSettings.load()
+    var state = GateController.State()
+    state.enabled = true
+    state.open = true
+    state.trustedNetwork = settings.trusts(NetworkIdentity.current())
+    state.resolvers = GateController.State.resolverTable(NetworkIdentity.resolvers())
+    state.remoteAccess = settings.remoteAccess
+    state.dhcpServers = NetworkIdentity.dhcpServers()
+    state.virtualMachines = NetworkIdentity.virtualMachineNetworks()
     do {
-        try pf.setGate(open: true)
-        try pf.setLocalNetwork(trusted: GateSettings.load().trusts(NetworkIdentity.current()))
-        let resolvers = NetworkIdentity.resolvers()
-        try pf.setResolvers(resolvers.isEmpty ? PfRuleset.gateOpenAddresses : resolvers)
+        for table in state.tables { try pf.fill(table.name, with: table.addresses) }
         log("WATCHDOG  gate held open: the daemon that tracks presence is not running; incoming stays blocked")
     } catch {
         log("WATCHDOG  could not open the gate's table (\(error)): the internet may be closed until the daemon returns")
@@ -368,8 +374,11 @@ func runDaemon(_ options: Options) throws -> Int32 {
     let recorder = TrafficRecorder()
     let traffic = TrafficCollector(recorder: recorder)
     defer { if options.commit { recorder.save() } }
+    // A dry run keeps the list in memory: it changes no files.
+    let stopped = StoppedPrograms(path: options.commit ? InstallPaths.stoppedPrograms : nil)
     let control = ControlHandler(wake: { wake.signal() },
-                                 reports: { AuditReport.forDay($0, recorder: recorder) })
+                                 reports: { AuditReport.forDay($0, recorder: recorder) },
+                                 stopped: stopped)
     var controlListener: ControlListener?
     if options.commit {
         // No pin, no listener: nobody can be checked against nothing.
@@ -386,6 +395,8 @@ func runDaemon(_ options: Options) throws -> Int32 {
     let gate = GateController(sensors: LiveGateSensors(userState: { control.userState }), gate: pf)
     let away = AwayOpener(rules: pf)
     let attempts = AttemptQueue()
+    // The watch week's connections made while away, judged but not held.
+    let watched = AttemptQueue()
     let gateLog = GateLog()
     let gateRules = GateRulesLoaded()
     if options.commit {
@@ -400,7 +411,11 @@ func runDaemon(_ options: Options) throws -> Int32 {
             while true {
                 do {
                     try BlockedAttempts.listen({ record in
-                        if let attempt = record.blockedAttempt { attempts.add(attempt) }
+                        if let attempt = record.blockedAttempt {
+                            attempts.add(attempt)
+                        } else if gate.state.watching, let attempt = record.watchedAttempt {
+                            watched.add(attempt)
+                        }
                         // Our anchor's records only: another program's logged
                         // rules are not this gate's traffic.
                         guard PfRuleset.isOurs(ruleset: record.ruleset) else { return }
@@ -417,31 +432,40 @@ func runDaemon(_ options: Options) throws -> Int32 {
     }
     let gateTimer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "tidegate.gate"))
     gateTimer.schedule(deadline: .now(), repeating: .milliseconds(Int(GateController.pollSeconds * 1000)))
+    /// Judge a batch as the gate would now. Closed while present means
+    /// strict mode: the app in front gets its servers too (docs/08 §6.5).
+    func judge(_ batch: [BlockedAttempt], _ state: GateController.State, watching: Bool) -> [AwayOpener.Outcome] {
+        let known = control.knownApps
+        let context = GateContext(
+            presence: state.presence,
+            frontmost: state.presence == .present ? control.frontmost() : nil,
+            knownApps: known, strictAway: GateSettings.load().strictAway
+        )
+        return away.handle(batch, context: context, watching: watching) { pid in
+            ProcessAttribution.parties(pid: pid) {
+                ProcessAttribution.program(pid: $0, knownApps: known, awaySince: state.awaySince)
+            }
+        }
+    }
     gateTimer.setEventHandler {
         let error = gate.step()
         let state = gate.state
         if gateRules.turnedOn(state.enabled) { away.reset() }
+        let judgingWatch = state.enabled && state.watching && state.presence == .away
         if state.enabled && !state.open && away.scanSlotFree() {
             let batch = attempts.drain()
             if !batch.isEmpty {
-                // Closed while present means strict mode: the app in front
-                // gets its servers too (docs/08 §6.5).
-                let known = control.knownApps
-                let context = GateContext(
-                    presence: state.presence,
-                    frontmost: state.presence == .present ? control.frontmost() : nil,
-                    knownApps: known, strictAway: GateSettings.load().strictAway
-                )
-                let outcomes = away.handle(batch, context: context) { pid in
-                    ProcessAttribution.parties(pid: pid) {
-                        ProcessAttribution.program(pid: $0, knownApps: known, awaySince: state.awaySince)
-                    }
-                }
+                let outcomes = judge(batch, state, watching: false)
                 gateLog.record(outcomes, present: state.presence == .present)
+                stopped.note(outcomes, wouldHave: false)
             }
+        } else if judgingWatch && away.scanSlotFree() {
+            let batch = watched.drain()
+            if !batch.isEmpty { stopped.note(judge(batch, state, watching: true), wouldHave: true) }
         } else if !state.enabled || state.open {
             _ = attempts.drain()   // open or off: nothing was blocked for long
         }   // else: no scan slot yet; the attempts wait for the next one (0.2 s)
+        if !judgingWatch { _ = watched.drain() }
         if !state.enabled { away.closeAll() }
         away.expire()
         if gateLog.changed(error: error, state: state) { wake.signal() }

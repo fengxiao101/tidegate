@@ -6,6 +6,24 @@ will be listed here.
 
 ## Unreleased
 
+### Things keep working (2026-12-15)
+
+- **The watch week**: the first time the gate is turned on, it only
+  watches for a week. Nothing is blocked going out; what it would have
+  stopped while you were away is listed, so you can allow what you need
+  first. "Start Protecting Now" ends it early.
+- **"Stopped recently"** in the menu: every program the gate refused, with
+  **Allow** for signed ones (administrators only) and × to keep it blocked.
+  Unsigned code is never offered Allow.
+- **Virtual machines** and their Mac reach each other on any network
+  (docs/09 G12, narrowed). **Remote access** (SSH, Screen Sharing) can be
+  allowed from anywhere, off by default. **A Mac on a modem** with a public
+  DHCP server renews its lease (G13). **Google, Microsoft and Zoom** helpers
+  sync while away before their apps are opened.
+- CI: a test that waited 1 s for background work failed now and then on
+  GitHub's slower Macs. Such waits are now 10 s, and `check-all.sh` prints
+  the failing test's name, which the last 15 lines had cut off.
+
 ### Direction
 
 - **Licence changed from MIT to all rights reserved** (2026-12-15). The

@@ -21,6 +21,13 @@ enum Fixtures {
     static let ops = repository.appendingPathComponent("macos/ops")
     static let examplePolicy = repository.appendingPathComponent("shared/example-policy.json")
 
+    /// How long a test waits for work on another queue or process to finish.
+    /// Not a speed limit: a test that checks speed says so with its own
+    /// number. 1 s passed here every time and failed now and then on
+    /// GitHub's shared, slower Macs (2026-12-15); waiting longer costs
+    /// nothing when the work is done sooner.
+    static let asyncDeadline: TimeInterval = 10
+
     static func load(_ name: String) throws -> [String: Any] {
         let url = directory.appendingPathComponent(name)
         let data = try Data(contentsOf: url)

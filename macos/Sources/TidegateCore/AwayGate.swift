@@ -161,6 +161,17 @@ public final class AwayOpener: @unchecked Sendable {
     public struct Outcome: Equatable, Sendable {
         public let attempt: BlockedAttempt
         public let verdict: GateVerdict?   // nil: no owner found (process gone)
+        /// Who it was judged as, and the process that asked: for the menu's
+        /// "Stopped recently" (StoppedPrograms). nil with no owner found.
+        public let parties: Parties?
+        public let pid: pid_t?
+
+        public init(attempt: BlockedAttempt, verdict: GateVerdict?, parties: Parties? = nil, pid: pid_t? = nil) {
+            self.attempt = attempt
+            self.verdict = verdict
+            self.parties = parties
+            self.pid = pid
+        }
     }
 
     private let rules: AwayRules
@@ -174,9 +185,13 @@ public final class AwayOpener: @unchecked Sendable {
 
     /// Decide a batch of attempts with one socket scan. `scan` and
     /// `attribute` are injected so tests need no root.
+    /// `watching`: the watch week. pf already let these through; they are
+    /// only judged, so the menu can say what would have been stopped, and
+    /// nothing is opened.
     public func handle(
         _ attempts: [BlockedAttempt],
         context: GateContext,
+        watching: Bool = false,
         now: Date = Date(),
         scan: () -> [SocketEntry] = SocketScanner.all,
         attribute: (pid_t) -> Parties?
@@ -198,8 +213,8 @@ public final class AwayOpener: @unchecked Sendable {
             let flow = Flow(app: parties.app, process: parties.process,
                             destination: Destination.of(attempt.remoteAddress))
             let verdict = Gate.decide(flow, context)
-            outcomes.append(Outcome(attempt: attempt, verdict: verdict))
-            if verdict.allowed { allowed.append(OpenConnection(attempt)) }
+            outcomes.append(Outcome(attempt: attempt, verdict: verdict, parties: parties, pid: pid))
+            if verdict.allowed && !watching { allowed.append(OpenConnection(attempt)) }
         }
         if !allowed.isEmpty {
             lock.lock()

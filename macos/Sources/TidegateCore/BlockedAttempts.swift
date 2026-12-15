@@ -56,8 +56,27 @@ public struct PflogRecord: Equatable, Sendable {
     /// A new connection out that OUR gate dropped: the only records the away
     /// opener acts on. Another anchor's logged drops are not ours to undo.
     public var blockedAttempt: BlockedAttempt? {
-        guard action == .drop, direction == .outbound, opensConnection,
-              ruleset == PfRuleset.anchor else { return nil }
+        action == .drop ? newConnectionOut : nil
+    }
+
+    /// In the watch week: a new connection out that the gate passed and
+    /// would have judged had it been closed, so it can be judged anyway.
+    /// Name lookups and local destinations are left out: their own rules
+    /// pass them whether the gate is open or not.
+    /// GOTCHA: on an untrusted network the local network IS gated, so
+    /// leaving it out means the watch under-reports there.
+    public var watchedAttempt: BlockedAttempt? {
+        guard action == .pass, remotePort != 53 else { return nil }
+        switch Destination.of(destination) {
+        case .internet, .appleNetwork: return newConnectionOut
+        case .loopback, .linkLocal, .localNetwork: return nil
+        }
+    }
+
+    /// A new connection out, logged by our own anchor (another anchor's
+    /// logged rules are not this gate's to act on).
+    private var newConnectionOut: BlockedAttempt? {
+        guard direction == .outbound, opensConnection, ruleset == PfRuleset.anchor else { return nil }
         return BlockedAttempt(transport: transport, localAddress: source, localPort: sourcePort,
                               remoteAddress: destination, remotePort: destinationPort)
     }

@@ -34,6 +34,9 @@ check() {
         echo "ok"
     else
         echo "FAILED"
+        # The lines that name what failed, then the end of the output. The
+        # end alone cut off the failing test's name on GitHub (2026-12-15).
+        printf '%s\n' "$output" | { grep -E "error:|' failed \(|✘" || true; } | head -20 | sed 's/^/    /'
         printf '%s\n' "$output" | tail -15 | sed 's/^/    /'
         failed+=("$name")
     fi

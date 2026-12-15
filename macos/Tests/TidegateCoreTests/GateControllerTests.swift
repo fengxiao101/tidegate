@@ -21,18 +21,20 @@ private final class FakeSensors: GateSensors, @unchecked Sendable {
 }
 
 private final class FakeGate: GateSwitch, @unchecked Sendable {
-    var open: Bool?
-    var trusted: Bool?
+    /// What each table was last filled with; absent: never written.
+    var tables: [String: [String]] = [:]
+    /// Writes to the gate's own table, the one a key press waits on.
     var writes = 0
     var fail = false
 
-    func setGate(open: Bool) throws {
+    func fill(_ table: String, with addresses: [String]) throws {
         if fail { throw PfctlError("pfctl: busy") }
-        self.open = open; writes += 1
+        tables[table] = addresses
+        if table == PfRuleset.gateTable { writes += 1 }
     }
-    func setLocalNetwork(trusted: Bool) throws { self.trusted = trusted }
-    var resolvers: [String]?
-    func setResolvers(_ addresses: [String]) throws { resolvers = addresses }
+    var open: Bool? { tables[PfRuleset.gateTable].map { !$0.isEmpty } }
+    var trusted: Bool? { tables[PfRuleset.lanTable].map { !$0.isEmpty } }
+    var resolvers: [String]? { tables[PfRuleset.resolverTable] }
 }
 
 final class GateControllerTests: XCTestCase {
@@ -234,5 +236,42 @@ final class GateControllerTests: XCTestCase {
         let (controller, sensors, _) = make()
         for i in 0..<50 { controller.step(now: start.addingTimeInterval(Double(i) * 0.1)) }
         XCTAssertEqual(sensors.attentionReads, 0, "signature checks every 0.1 s would cost real CPU")
+    }
+}
+
+// MARK: - Watching, and the tables that keep things working
+
+extension GateControllerTests {
+    func testWatchingStaysOpenWhileYouAreAway() {
+        let (controller, sensors, gate) = make()
+        sensors.current.watchUntil = start.addingTimeInterval(3600)
+        sensors.idle = PresenceRule.idleTimeoutSeconds + 1
+        controller.step(now: start)
+        XCTAssertEqual(controller.state.presence, .away)
+        XCTAssertTrue(controller.state.watching)
+        XCTAssertEqual(gate.open, true, "the watch week blocks nothing going out")
+        controller.step(now: start.addingTimeInterval(3601))
+        XCTAssertEqual(gate.open, false, "and closes when it ends")
+    }
+
+    func testRemoteAccessFillsItsTableOnlyWhenOn() {
+        let (controller, sensors, gate) = make()
+        controller.step(now: start)
+        XCTAssertEqual(gate.tables[PfRuleset.remoteTable], [])
+        sensors.current.remoteAccess = true
+        controller.step(now: start.addingTimeInterval(3))
+        XCTAssertEqual(gate.tables[PfRuleset.remoteTable], PfRuleset.gateOpenAddresses)
+    }
+
+    func testOnlyChangedTablesAreWritten() {
+        let (controller, sensors, gate) = make()
+        controller.step(now: start)
+        let filled = gate.tables
+        gate.tables = [:]
+        sensors.idle = PresenceRule.idleTimeoutSeconds + 1
+        controller.step(now: start.addingTimeInterval(3))
+        XCTAssertEqual(Array(gate.tables.keys), [PfRuleset.gateTable],
+                       "leaving changes one table; a key press must not wait on five more pfctl runs")
+        XCTAssertEqual(filled.count, GateController.State().tables.count, "the first write fills them all")
     }
 }

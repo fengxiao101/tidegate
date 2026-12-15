@@ -91,6 +91,11 @@ final class MenuBarModel: ObservableObject {
     @Published private(set) var needsPairing = false
     /// Strict mode (docs/08 §6.5), as saved by the service.
     @Published private(set) var strict = false
+    /// The watch week's end, while it runs (docs/08 §6.7).
+    @Published private(set) var watchUntil: Date?
+    @Published private(set) var remoteAccess = false
+    /// "Stopped recently", as the service last sent it.
+    @Published private(set) var stopped: [StoppedProgram] = []
 
     private let client = ControlClient()
     /// The daily traffic report (DailyReport.swift).
@@ -100,11 +105,17 @@ final class MenuBarModel: ObservableObject {
     private var status: ServiceStatus?
     private var unconfirmed: UnconfirmedRequest?
     private var timer: AnyCancellable?
+    /// A fixed picture (debug snapshots): never asks the service.
+    private var isPreview = false
 
     /// For rendering a fixed state (debug snapshots): no timer, no files.
-    init(showing state: MenuState, strict: Bool = false) {
+    init(showing state: MenuState, strict: Bool = false, watchUntil: Date? = nil,
+         stopped: [StoppedProgram] = []) {
         self.state = state
         self.strict = strict
+        self.watchUntil = watchUntil
+        self.stopped = stopped
+        isPreview = true
         reports = DailyReports(client: client)
     }
 
@@ -131,7 +142,10 @@ final class MenuBarModel: ObservableObject {
     }
 
     func refresh() {
-        strict = GateSettings.load().strictWhilePresent
+        let settings = GateSettings.load()
+        strict = settings.strictWhilePresent
+        remoteAccess = settings.remoteAccess
+        watchUntil = settings.watching(at: Date()) ? settings.watchUntil : nil
         let loaded = ServiceStatus.load()
         status = loaded.status
         if let unconfirmed, status?.requestID == unconfirmed.id {
@@ -188,10 +202,63 @@ final class MenuBarModel: ObservableObject {
         ask { control, reply in control.setStrict(on, reply: reply) }
     }
 
-    /// The header line: strict changes what "on" means while you are here.
+    /// The header line: watching and strict change what "on" means.
     var title: String {
+        if case .protected = state, watchUntil != nil { return "On · watching, not blocking yet" }
         if case .protected = state, strict { return "On · strict, opening on demand" }
         return state.title
+    }
+
+    /// End the watch week now: protection starts at once.
+    func protectNow() {
+        ask { control, reply in control.setWatching(false, reply: reply) }
+    }
+
+    /// Incoming connections are the one thing the gate always refuses, so
+    /// this asks first.
+    func setRemoteAccess(_ on: Bool) {
+        if on {
+            let alert = NSAlert()
+            alert.messageText = "Allow remote access?"
+            alert.informativeText = "Remote Login (SSH) and Screen Sharing will accept connections "
+                + "from anywhere on the internet, not only your trusted networks. Turn this on only "
+                + "if you connect to this Mac from elsewhere, and use strong passwords."
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "Allow Remote Access")
+            alert.addButton(withTitle: "Cancel")
+            NSApp.activate()
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        ask { control, reply in control.setRemoteAccess(on, reply: reply) }
+    }
+
+    /// Ask the service for "Stopped recently". Called when the menu opens.
+    func loadStopped() {
+        guard !isPreview else { return }
+        client.stoppedPrograms { list, failure in
+            Task { @MainActor in
+                if let list { self.stopped = list }
+                if let failure { self.sendError = failure }
+            }
+        }
+    }
+
+    func allow(_ program: StoppedProgram) {
+        let alert = NSAlert()
+        alert.messageText = "Let \(program.name) connect?"
+        alert.informativeText = "It will be treated like an app you use: it may reach its servers "
+            + "while you are away. Allow it only if you know what it is."
+        alert.addButton(withTitle: "Allow")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        ask { control, reply in control.allowProgram(program.family, reply: reply) }
+        stopped.removeAll { $0.family == program.family }
+    }
+
+    func keepBlocked(_ program: StoppedProgram) {
+        ask { control, reply in control.dismissProgram(program.family, reply: reply) }
+        stopped.removeAll { $0.family == program.family }
     }
 
     func trustThisNetwork(_ trust: Bool) {
@@ -461,7 +528,8 @@ struct TidegateMenu: View {
         case .available:
             primaryButton("Turn On Tidegate") { model.setGate(true) }
             caption("The internet stays open to what you use, and closes to "
-                    + "everything else. Nothing you do should change.")
+                    + "everything else. Nothing you do should change. The first week "
+                    + "it only watches, so you can allow what you need before it blocks.")
             ReportRow()
             OfflineNow()
         case .pausing, .resuming:
@@ -484,6 +552,9 @@ struct TidegateMenu: View {
             caption("A schedule or locked session owns this block. "
                     + "Resume cannot lift it; it ends on its own.")
         case .protected(let open, let trusted, let blocked):
+            if let until = model.watchUntil {
+                WatchBanner(until: until)
+            }
             caption(model.strict
                     ? "Each server opens only for the app you are using, work you started "
                       + "and apps you use. Unknown programs get nothing, and nothing can connect in."
@@ -501,9 +572,11 @@ struct TidegateMenu: View {
             if blocked > 0 {
                 LabeledContent("Unknown programs stopped", value: "\(blocked)")
             }
+            StoppedList()
             Button("Turn Off Tidegate") { model.setGate(false) }
                 .controlSize(.small)
             StrictOption()
+            RemoteAccessOption()
             ReportRow()
             OfflineNow()
         case .notResponding(let message):
@@ -553,6 +626,95 @@ private struct StrictOption: View {
                 .foregroundStyle(.secondary)
                 .padding(.leading, 20)
         }
+    }
+}
+
+/// The watch week: what it is, and the way out of it early.
+private struct WatchBanner: View {
+    @EnvironmentObject private var model: MenuBarModel
+    let until: Date
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Watching until \(until.formatted(date: .abbreviated, time: .omitted)). Nothing is "
+                 + "blocked going out yet: Tidegate notes what it would stop while you are away, "
+                 + "so you can allow what you need first.")
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Start Protecting Now", action: model.protectNow)
+                .controlSize(.small)
+        }
+        .padding(8)
+        .background(.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+    }
+}
+
+/// "Stopped recently": every program the gate refused (or, watching, would
+/// have), so a block is never silent. A list, never a pop-up (docs/08 §9).
+private struct StoppedList: View {
+    @EnvironmentObject private var model: MenuBarModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(model.watchUntil == nil ? "Stopped recently" : "Would have stopped")
+                .font(.caption.weight(.semibold))
+            if model.stopped.isEmpty {
+                Text("Nothing yet. If something is not working, look here first.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(model.stopped.prefix(6), id: \.family) { program in
+                StoppedRow(program: program)
+            }
+            if model.stopped.count > 6 {
+                Text("and \(model.stopped.count - 6) more").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .onAppear(perform: model.loadStopped)
+    }
+}
+
+private struct StoppedRow: View {
+    @EnvironmentObject private var model: MenuBarModel
+    let program: StoppedProgram
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(program.name).font(.caption)
+                Text(detail).font(.caption2).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            if program.vouched {
+                Button("Allow") { model.allow(program) }
+            }
+            Button {
+                model.keepBlocked(program)
+            } label: {
+                Image(systemName: "xmark")
+            }
+            .help("Keep blocked and remove from this list")
+        }
+        .controlSize(.small)
+    }
+
+    private var detail: String {
+        let times = program.count == 1 ? "once" : "\(program.count) times"
+        let when = program.last.formatted(date: .omitted, time: .shortened)
+        let signed = program.vouched ? program.identifier : "unsigned: stays blocked"
+        return "\(signed) · \(times), last \(when)"
+    }
+}
+
+/// Remote access: off by default, behind a warning, beside Strict.
+private struct RemoteAccessOption: View {
+    @EnvironmentObject private var model: MenuBarModel
+
+    var body: some View {
+        Toggle("Allow remote access (SSH, Screen Sharing) from anywhere",
+               isOn: Binding(get: { model.remoteAccess }, set: { model.setRemoteAccess($0) }))
+            .toggleStyle(.checkbox)
+            .font(.caption)
     }
 }
 

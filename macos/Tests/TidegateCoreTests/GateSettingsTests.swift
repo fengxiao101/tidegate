@@ -170,3 +170,60 @@ final class GateSettingsTests: XCTestCase {
                        NetworkFingerprint.wired)
     }
 }
+
+// MARK: - The watch week, remote access, VMs and DHCP (docs/08 §6.6–6.7)
+
+extension GateSettingsTests {
+    func testOnlyTheFirstTurnOnStartsTheWatchWeek() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var settings = GateSettings()
+        settings.setEnabled(true, now: now)
+        XCTAssertTrue(settings.watching(at: now))
+        XCTAssertEqual(settings.watchUntil, now.addingTimeInterval(GateSettings.watchSeconds))
+        XCTAssertFalse(settings.watching(at: now.addingTimeInterval(GateSettings.watchSeconds)))
+        settings.watchUntil = nil
+        settings.setEnabled(false, now: now)
+        XCTAssertFalse(settings.watching(at: now), "off is not watching")
+        settings.setEnabled(true, now: now.addingTimeInterval(60))
+        XCTAssertNil(settings.watchUntil, "turning it on again protects at once")
+    }
+
+    func testADamagedFileDoesNotWatch() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("gate-\(UUID()).json").path
+        defer { try? FileManager.default.removeItem(atPath: file) }
+        try "{ damaged".write(toFile: file, atomically: true, encoding: .utf8)
+        let settings = GateSettings.load(from: file)
+        XCTAssertFalse(settings.watching(at: Date()), "damage must not open the gate for a week")
+        XCTAssertFalse(settings.remoteAccess)
+    }
+
+    func testAVirtualMachinesBridgeIsFoundButInternetSharingIsNot() {
+        // Shaped like this Mac's `ifconfig` on 2026-12-15 (VirtualBuddy running).
+        let output = """
+        en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
+        \tinet 192.168.1.126 netmask 0xffffff00 broadcast 192.168.1.255
+        bridge0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
+        \tinet 10.9.9.1 netmask 0xffffff00 broadcast 10.9.9.255
+        \tmember: en1 flags=3<LEARNING,DISCOVER>
+        bridge100: flags=8a63<UP,BROADCAST,SMART,RUNNING,ALLMULTI,SIMPLEX,MULTICAST> mtu 1500
+        \tinet 192.168.64.1 netmask 0xffffff00 broadcast 192.168.64.255
+        \tinet6 fe80::3c06:30ff:fef3:af64%bridge100 prefixlen 64 scopeid 0x1a
+        \tinet6 fd2a:d18d:f71a:6e4:1093:c199:def5:e632 prefixlen 64 autoconf secured
+        \tmember: vmenet0 flags=20803<LEARNING,DISCOVER,PRIVATE,VIRTIO>
+        bridge101: flags=8a63<UP,BROADCAST,SMART,RUNNING,ALLMULTI,SIMPLEX,MULTICAST> mtu 1500
+        \tinet 192.168.2.1 netmask 0xffffff00 broadcast 192.168.2.255
+        \tmember: en5 flags=3<LEARNING,DISCOVER>
+        """
+        XCTAssertEqual(NetworkIdentity.virtualMachineNetworks(fromIfconfig: output),
+                       ["192.168.64.0/24", "fd2a:d18d:f71a:6e4::/64"],
+                       "bridge0 (Thunderbolt) and bridge101 (Internet Sharing, a real device) are strangers")
+    }
+
+    func testNetworksAreMaskedToTheirPrefix() {
+        XCTAssertEqual(NetworkIdentity.ipv4Network("inet 10.211.55.2 netmask 0xfffffe00 broadcast 10.211.55.255"),
+                       "10.211.54.0/23")
+        XCTAssertEqual(NetworkIdentity.ipv6Network("inet6 fd00:1:2:3:4:5:6:7 prefixlen 48"), "fd00:1:2::/48")
+        XCTAssertNil(NetworkIdentity.ipv6Network("inet6 fe80::1%bridge100 prefixlen 64"), "link-local always passes")
+        XCTAssertNil(NetworkIdentity.ipv4Network("inet 192.168.64.1 netmask 255.255.255.0"))
+    }
+}

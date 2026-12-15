@@ -90,6 +90,7 @@ AUDIT_REPORT_SWIFT = ROOT / "macos/Sources/TidegateCore/AuditReport.swift"
 TRAFFIC_SWIFT = ROOT / "macos/Sources/TidegateCore/TrafficRecord.swift"
 CLOCK_WATCH_SWIFT = ROOT / "macos/Sources/TidegateCore/ClockWatch.swift"
 DAEMON_TICK_SWIFT = ROOT / "macos/Sources/TidegateCore/DaemonTick.swift"
+STOPPED_SWIFT = ROOT / "macos/Sources/TidegateCore/StoppedPrograms.swift"
 
 # (language, file, description, find, replace)
 class Mutation(NamedTuple):
@@ -608,11 +609,11 @@ _TABLE = [
     # Mistaking one for the other would let the away gate act on traffic that
     # already got through, or another anchor's drops.
     ("swift", PFLOG_SWIFT, "pflog: a passed connection is taken for a blocked attempt",
-     "        guard action == .drop, direction == .outbound, opensConnection,",
-     "        guard direction == .outbound, opensConnection,", "full"),
+     "        action == .drop ? newConnectionOut : nil",
+     "        newConnectionOut", "full"),
     ("swift", PFLOG_SWIFT, "pflog: another anchor's drops are ours to undo",
-     "              ruleset == PfRuleset.anchor else { return nil }",
-     "              true else { return nil }", "full"),
+     "        guard direction == .outbound, opensConnection, ruleset == PfRuleset.anchor else { return nil }",
+     "        guard direction == .outbound, opensConnection else { return nil }", "full"),
     ("swift", PFLOG_SWIFT, "pflog: an unrecognised header layout is trusted",
      "        guard bytes.count > 64, Int(bytes[0]) == pflogHeaderLength,",
      "        guard bytes.count > 64,", "full"),
@@ -653,8 +654,8 @@ _TABLE = [
 
     # --- strict mode (closed even while you are here) -------------------------
     ("swift", GATE_CONTROLLER_SWIFT, "strict: the gate opens while you are here anyway",
-     "        next.open = next.enabled && next.presence == .present && !next.strict",
-     "        next.open = next.enabled && next.presence == .present", "full"),
+     "        let openForYou = next.presence == .present && !next.strict",
+     "        let openForYou = next.presence == .present", "full"),
     ("swift", GATE_SETTINGS_SWIFT, "strict: a settings file from before it reads as damaged",
      "try keys.decodeIfPresent(Bool.self, forKey: .strictWhilePresent) ?? false",
      "try keys.decode(Bool.self, forKey: .strictWhilePresent)", "full"),
@@ -863,6 +864,64 @@ _TABLE = [
     ("python", MAIN_PY, "rules: soft mode stops admitting it is not enforcement",
      'f"# soft: {\', \'.join(sorted(soft))} — NOT in these rules.',
      'f"# soft: {\', \'.join(sorted(soft))} — blocked.', "full"),
+    # What keeps things working (docs/08 §6.6, 2026-12-15): the watch week,
+    # the stopped list and Allow, VMs, remote access, the lease's DHCP
+    # server, well-known developers.
+    ("swift", PFLOG_SWIFT, "watch: name lookups are judged as if the gate decided them",
+     "        guard action == .pass, remotePort != 53 else { return nil }",
+     "        guard action == .pass else { return nil }", "full"),
+    ("swift", AWAY_SWIFT, "watch: judging a passed connection adds a rule for it",
+     "            if verdict.allowed && !watching { allowed.append(OpenConnection(attempt)) }",
+     "            if verdict.allowed { allowed.append(OpenConnection(attempt)) }", "full"),
+    ("swift", GATE_CONTROLLER_SWIFT, "watch: the gate closes while you are away anyway",
+     "        next.open = next.enabled && (openForYou || next.watching)",
+     "        next.open = next.enabled && openForYou", "full"),
+    ("swift", GATE_CONTROLLER_SWIFT, "tables: every table is rewritten on every change",
+     "            for table in next.tables where before[table.name] != table.addresses {",
+     "            for table in next.tables {", "full"),
+    ("swift", GATE_CONTROLLER_SWIFT, "remote access: open whenever the gate is on",
+     "        next.remoteAccess = next.enabled && cachedSettings.remoteAccess",
+     "        next.remoteAccess = next.enabled", "full"),
+    ("swift", PFRULESET_SWIFT, "vms: a packet anywhere claiming a VM's address is let in",
+     '            "pass in quick on \\(vmBridges) from <\\(vmTable)> to any keep state",',
+     '            "pass in quick from <\\(vmTable)> to any keep state",', "full"),
+    ("swift", PFRULESET_SWIFT, "dhcp: the lease's own server is not reachable (G13)",
+     '    static let dhcpServers = "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, <\\(dhcpTable)>"',
+     '    static let dhcpServers = "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10"', "full"),
+    ("swift", GATE_SETTINGS_SWIFT, "watch: every turn-on starts another week of no blocking",
+     "        guard on, watchStarted == nil else { return }",
+     "        guard on else { return }", "full"),
+    ("swift", GATE_SETTINGS_SWIFT, "vms: Internet Sharing's real devices count as this Mac's VMs",
+     '            guard !members.isEmpty, members.allSatisfy({ $0.hasPrefix("vmenet") }) else { continue }',
+     "            guard !members.isEmpty else { continue }", "full"),
+    ("swift", GATE_SWIFT, "well-known: a big developer's helper waits until its app is opened",
+     "        if case .developer(let team, _) = signer, wellKnownTeams[team] != nil { return true }",
+     "        if case .developer(let team, _) = signer, wellKnownTeams[team] == team { return true }", "full"),
+    ("swift", CONTROL_SWIFT, "allow: unsigned code can be allowed from the menu",
+     '        guard entry.vouched, !entry.family.hasPrefix("unvouched:") else {',
+     "        guard true else {", "full"),
+    ("swift", CONTROL_SWIFT, "allow: any name the menu sends can be allowed",
+     "        guard let entry = stopped.entry(family: family) else {",
+     '        guard let entry = stopped.entry(family: family) ?? StoppedProgram(family: family, name: family, '
+     'identifier: family, vouched: true, wouldHave: false, count: 0, last: Date(), lastServer: "") else {', "full"),
+    ("swift", CONTROL_SWIFT, "allow: anyone at the screen may let a program through",
+     "        if let refusal = refusal(weakens: true) { return reply(refusal) }\n        guard let entry = stopped.entry",
+     "        if let refusal = refusal(weakens: false) { return reply(refusal) }\n        guard let entry = stopped.entry", "full"),
+    ("swift", CONTROL_SWIFT, "watch: anyone at the screen may start a week of no blocking",
+     "        if let refusal = refusal(weakens: on) { return reply(refusal) }\n        let until",
+     "        if let refusal = refusal(weakens: false) { return reply(refusal) }\n        let until", "full"),
+    ("swift", CONTROL_SWIFT, "remote access: anyone at the screen may open the Mac to the internet",
+     "        if let refusal = refusal(weakens: on) { return reply(refusal) }\n        changeSettings(reply) { $0.remoteAccess = on }",
+     "        if let refusal = refusal(weakens: false) { return reply(refusal) }\n        changeSettings(reply) { $0.remoteAccess = on }", "full"),
+    ("swift", STOPPED_SWIFT, "stopped: allowed connections are listed as stopped",
+     "        let refused = outcomes.filter { $0.verdict?.allowed == false }",
+     "        let refused = outcomes.filter { $0.verdict != nil }", "full"),
+    ("swift", STOPPED_SWIFT, "stopped: a real refusal still reads as only noted",
+     "        existing.wouldHave = existing.wouldHave && entry.wouldHave",
+     "        existing.wouldHave = existing.wouldHave", "full"),
+    ("swift", STOPPED_SWIFT, "stopped: a flood of programs grows the list without bound",
+     "        let overflow = entries.count - Self.maximum",
+     "        let overflow = 0", "full"),
 ]
 MUTATIONS = [Mutation(*row) for row in _TABLE]
 

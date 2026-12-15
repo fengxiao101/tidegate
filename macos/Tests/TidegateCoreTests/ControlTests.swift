@@ -22,6 +22,16 @@ private final class RecordingControl: NSObject, TidegateControl, @unchecked Send
         let report = AuditReport.build(TrafficDay(day: day))
         reply(try? ReportJSON.encoder().encode(report), nil)
     }
+    func setRemoteAccess(_ on: Bool, reply: @escaping @Sendable (String?) -> Void) { reply(nil) }
+    func setWatching(_ on: Bool, reply: @escaping @Sendable (String?) -> Void) { reply(nil) }
+    func stoppedPrograms(reply: @escaping @Sendable (Data?, String?) -> Void) {
+        let program = StoppedProgram(family: "team:G7HH3F8CAK", name: "Dropbox", identifier: "com.getdropbox.dropbox",
+                                     vouched: true, wouldHave: false, count: 2,
+                                     last: Date(timeIntervalSince1970: 1_800_000_000), lastServer: "203.0.113.5:443")
+        reply(try? ReportJSON.encoder().encode([program]), nil)
+    }
+    func allowProgram(_ family: String, reply: @escaping @Sendable (String?) -> Void) { reply(nil) }
+    func dismissProgram(_ family: String, reply: @escaping @Sendable (String?) -> Void) { reply(nil) }
 }
 
 /// Real XPC with a real code-signing check, in one process: the caller is
@@ -47,7 +57,7 @@ final class ControlTests: XCTestCase {
             answer.set(message)
             done.fulfill()
         }
-        wait(for: [done], timeout: 5)
+        wait(for: [done], timeout: Fixtures.asyncDeadline)
         return answer.get()
     }
 
@@ -82,7 +92,20 @@ final class ControlTests: XCTestCase {
             XCTAssertEqual(report?.day, "2026-12-14")
             done.fulfill()
         }
-        wait(for: [done], timeout: 5)
+        wait(for: [done], timeout: Fixtures.asyncDeadline)
+        _ = listener
+    }
+
+    func testTheStoppedListCrossesRealXPC() throws {
+        let (listener, client, _) = connect(requirement: try ownRequirement())
+        let done = expectation(description: "list")
+        client.stoppedPrograms { list, message in
+            XCTAssertNil(message)
+            XCTAssertEqual(list?.map(\.name), ["Dropbox"])
+            XCTAssertEqual(list?.first?.last, Date(timeIntervalSince1970: 1_800_000_000), "dates survive the trip")
+            done.fulfill()
+        }
+        wait(for: [done], timeout: Fixtures.asyncDeadline)
         _ = listener
     }
 
@@ -169,6 +192,7 @@ final class ControlHandlerTests: XCTestCase {
         paths.gateSettings = directory.appendingPathComponent("gate.json").path
         paths.quickPause = directory.appendingPathComponent("pause.json").path
         paths.knownApps = directory.appendingPathComponent("known.json").path
+        paths.stoppedPrograms = directory.appendingPathComponent("stopped.json").path
     }
 
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: directory) }
@@ -446,5 +470,64 @@ final class PinTests: XCTestCase {
         try data.write(to: plist)
         XCTAssertThrowsError(try CodeIdentity.designatedRequirement(ofBundle: app.path),
                              "a bundle edited after signing must not be pinned")
+    }
+}
+
+// MARK: - Allow, keep blocked, remote access and the watch week
+
+extension ControlHandlerTests {
+    private func stoppedOutcome(_ signer: Signer) -> AwayOpener.Outcome {
+        AwayOpener.Outcome(
+            attempt: BlockedAttempt(transport: .tcp, localAddress: "192.168.1.5", localPort: 50000,
+                                    remoteAddress: "203.0.113.5", remotePort: 443),
+            verdict: GateVerdict(allowed: false, reason: .unknownProgram),
+            parties: Parties(Program(signer: signer)), pid: 42
+        )
+    }
+
+    func testAllowingAStoppedSignedProgramMakesItAnAppYouUse() {
+        let helper = Signer.developer(team: "G7HH3F8CAK", identifier: "com.dropbox.DropboxMacUpdate")
+        let subject = handler()
+        subject.stopped.note([stoppedOutcome(helper)], wouldHave: false, pathOf: { _ in nil })
+        XCTAssertNil(call { subject.allowProgram(helper.family, reply: $0) })
+        XCTAssertEqual(subject.knownApps, [helper.family])
+        XCTAssertEqual(KnownApps.load(from: paths.knownApps).families, [helper.family], "saved for the daemon")
+        XCTAssertTrue(subject.stopped.list.isEmpty, "off the list once allowed")
+    }
+
+    func testUnsignedCodeAndUnlistedNamesCannotBeAllowed() {
+        let agent = Signer.unvouched(identifier: "com.example.updater")
+        let subject = handler()
+        subject.stopped.note([stoppedOutcome(agent)], wouldHave: false, pathOf: { _ in nil })
+        XCTAssertNotNil(call { subject.allowProgram(agent.family, reply: $0) }, "a signature is all that tells it from malware")
+        XCTAssertNotNil(call { subject.allowProgram("team:ANYTHING", reply: $0) }, "only what the gate itself stopped")
+        XCTAssertTrue(subject.knownApps.isEmpty)
+        XCTAssertNil(call { subject.dismissProgram(agent.family, reply: $0) })
+        XCTAssertTrue(subject.stopped.list.isEmpty, "keep blocked takes it off the list")
+    }
+
+    func testAllowingRemoteAccessAndANewWatchNeedAnAdministrator() {
+        let helper = Signer.developer(team: "G7HH3F8CAK", identifier: "com.dropbox.DropboxMacUpdate")
+        let standard = handler(caller: Caller(atScreen: true, isAdministrator: false))
+        standard.stopped.note([stoppedOutcome(helper)], wouldHave: false, pathOf: { _ in nil })
+        XCTAssertNotNil(call { standard.allowProgram(helper.family, reply: $0) })
+        XCTAssertNotNil(call { standard.setRemoteAccess(true, reply: $0) })
+        XCTAssertNotNil(call { standard.setWatching(true, reply: $0) })
+        XCTAssertNil(call { standard.setWatching(false, reply: $0) }, "ending the watch early protects sooner")
+        XCTAssertNil(call { standard.setRemoteAccess(false, reply: $0) })
+        let saved = GateSettings.load(from: paths.gateSettings)
+        XCTAssertFalse(saved.remoteAccess)
+        XCTAssertNil(saved.watchUntil)
+        XCTAssertTrue(standard.knownApps.isEmpty)
+    }
+
+    func testTurningOnTheFirstTimeStartsTheWatchWeek() {
+        let subject = handler()
+        XCTAssertNil(call { subject.setGate(true, reply: $0) })
+        XCTAssertNotNil(GateSettings.load(from: paths.gateSettings).watchUntil)
+        XCTAssertNil(call { subject.setWatching(false, reply: $0) })
+        XCTAssertNil(call { subject.setGate(false, reply: $0) })
+        XCTAssertNil(call { subject.setGate(true, reply: $0) })
+        XCTAssertNil(GateSettings.load(from: paths.gateSettings).watchUntil, "only the first time")
     }
 }

@@ -51,6 +51,8 @@ enum MenuSnapshots {
         ("2b-on-open", .protected(open: true, trustedNetwork: true, blockedUnknown: 0)),
         ("2c-on-away", .protected(open: false, trustedNetwork: false, blockedUnknown: 3)),
         ("2d-on-strict", .protected(open: false, trustedNetwork: true, blockedUnknown: 2)),
+        ("2e-on-watching", .protected(open: true, trustedNetwork: true, blockedUnknown: 0)),
+        ("2f-on-stopped", .protected(open: false, trustedNetwork: false, blockedUnknown: 5)),
         ("3-pausing", .pausing),
         ("4-paused-timed", .quickPause(endsAt: Date().addingTimeInterval(25 * 60))),
         ("5-paused-indefinite", .quickPause(endsAt: nil)),
@@ -66,7 +68,12 @@ enum MenuSnapshots {
         try? FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: true)
         for (name, state) in states {
-            let model = MenuBarModel(showing: state, strict: name == "2d-on-strict")
+            let watching = name == "2e-on-watching"
+            let model = MenuBarModel(
+                showing: state, strict: name == "2d-on-strict",
+                watchUntil: watching ? Date().addingTimeInterval(5 * 86400) : nil,
+                stopped: watching || name == "2f-on-stopped" ? sampleStopped(wouldHave: watching) : []
+            )
             let view = TidegateMenu()
                 .environmentObject(model)
                 .environmentObject(model.reports)
@@ -82,6 +89,18 @@ enum MenuSnapshots {
         save(ReportView().environmentObject(reports).frame(width: 720, height: 600)
                 .background(Color(nsColor: .windowBackgroundColor)),
              as: "9-daily-report", in: directory)
+    }
+
+    /// One signed helper and one unsigned agent: the two kinds of row.
+    private static func sampleStopped(wouldHave: Bool) -> [StoppedProgram] {
+        let now = Date()
+        return [
+            StoppedProgram(family: "team:EXAMPLE123", name: "Backup Helper", identifier: "com.example.backup.helper",
+                           vouched: true, wouldHave: wouldHave, count: 14, last: now, lastServer: "203.0.113.5:443"),
+            StoppedProgram(family: "unvouched:updater", name: "updater", identifier: "updater",
+                           vouched: false, wouldHave: wouldHave, count: 3,
+                           last: now.addingTimeInterval(-3600), lastServer: "198.51.100.7:8080"),
+        ]
     }
 
     @MainActor

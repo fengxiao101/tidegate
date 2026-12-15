@@ -293,7 +293,7 @@ final class TrafficRecordTests: XCTestCase {
             XCTAssertNotNil(message)
             answer.fulfill()
         }
-        wait(for: [answer], timeout: 1)
+        wait(for: [answer], timeout: Fixtures.asyncDeadline)
     }
 
     func testTheControlChannelSendsTheReportAsJSON() throws {
@@ -306,6 +306,27 @@ final class TrafficRecordTests: XCTestCase {
             XCTAssertEqual(data.flatMap { try? AuditReport.decode($0) }, report)
             answer.fulfill()
         }
-        wait(for: [answer], timeout: 1)
+        wait(for: [answer], timeout: Fixtures.asyncDeadline)
+    }
+}
+
+// MARK: - Which records the watch week judges
+
+final class WatchedAttemptTests: XCTestCase {
+    private typealias R = TrafficRecordTests
+
+    func testANewConnectionToTheInternetIsJudged() {
+        XCTAssertEqual(R.record(.pass, remote: "93.184.216.34").watchedAttempt?.remotePort, 443)
+        XCTAssertNotNil(R.record(.pass, remote: "17.253.144.10").watchedAttempt, "Apple's network is a gate decision (G14)")
+    }
+
+    func testWhatTheGateNeverDecidesIsLeftOut() {
+        XCTAssertNil(R.record(.pass, remote: "8.8.8.8", port: 53).watchedAttempt,
+                     "name lookups have their own rule, even to a resolver on the internet")
+        XCTAssertNil(R.record(.pass, remote: "192.168.1.20").watchedAttempt, "local")
+        XCTAssertNil(R.record(.pass, .inbound).watchedAttempt, "incoming")
+        XCTAssertNil(R.record(.pass, opens: false).watchedAttempt, "not a connection's first packet")
+        XCTAssertNil(R.record(.drop).watchedAttempt, "a drop is a real refusal, handled as one")
+        XCTAssertNotNil(R.record(.drop).blockedAttempt)
     }
 }

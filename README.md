@@ -112,14 +112,17 @@ own packet filter, with no Apple developer account:
 - **Strict** treats the time you are here like the time you are away, except
   that the app in front of you gets what it asks for, if it is properly
   signed.
+- **The first week it only watches**, and lists what it would have stopped.
+  Afterwards, "Stopped recently" in the menu shows every program it turned
+  away, with Allow for signed ones, so a block is never silent.
 
 [Why it matters](#why-it-matters) · [The gate](docs/08-on-demand-gate.md) ·
 [Where Tidegate came from](#where-tidegate-came-from) · [Design](#design) ·
 [Threat model](#threat-model) · [Verified evidence](#what-is-verified) ·
 [Installation](#installing)
 
-Version 0.1 is a developer preview. The gate, Strict and the daily report
-are built and pass their tests, but have not yet run as root, even in a
+Version 0.1 is a developer preview. The gate, Strict, the watch week and
+the daily report are built and pass their tests, but have not yet run as root, even in a
 VM; until they have, do not rely on them. What has run as root is the
 engine underneath: a root service that loads and checks firewall rules, and
 a menu bar app with one-click setup. See [What is verified](#what-is-verified).
