@@ -828,7 +828,7 @@ _TABLE = [
      "                level: .worthALook, rule: \"incomplete\",",
      "                level: .forInformation, rule: \"incomplete\",", "full"),
     ("swift", TRAFFIC_SWIFT, "review: a wait is reported as a refusal",
-     "            if dropped.removeValue(forKey: flow) != nil { recorder.addWaited(at: item.time) }\n",
+     "            if waited { recorder.addWaited(at: item.time) }\n",
      "", "full"),
     ("swift", TRAFFIC_SWIFT, "review: one program's flood crowds out the day",
      "        if owned < Self.maximumPerOwner && entries.count < Self.maximumEntries {",
