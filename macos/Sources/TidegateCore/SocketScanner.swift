@@ -202,6 +202,35 @@ public enum ProcessFacts {
         return Date(timeIntervalSince1970: Double(info.pbi_start_tvsec) + Double(info.pbi_start_tvusec) / 1_000_000)
     }
 
+    /// The process's command line (argv), from the kernel; nil if it is gone
+    /// or not ours to read (root reads every process's).
+    ///
+    /// KERN_PROCARGS2 returns: argc (int32), the executable path, NUL
+    /// padding, then argc NUL-terminated arguments, then the environment.
+    public static func arguments(of pid: pid_t) -> [String]? {
+        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+        var size = 0
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else { return nil }
+        var buffer = [UInt8](repeating: 0, count: size)
+        guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0 else { return nil }
+        return parseArguments(Array(buffer.prefix(size)))
+    }
+
+    static func parseArguments(_ bytes: [UInt8]) -> [String]? {
+        guard bytes.count >= 4 else { return nil }
+        let argc = Int(bytes.prefix(4).withUnsafeBytes { $0.loadUnaligned(as: Int32.self) })
+        var index = 4
+        while index < bytes.count, bytes[index] != 0 { index += 1 }   // executable path
+        while index < bytes.count, bytes[index] == 0 { index += 1 }   // padding
+        var arguments: [String] = []
+        while arguments.count < argc, index < bytes.count {
+            let end = bytes[index...].firstIndex(of: 0) ?? bytes.count
+            arguments.append(String(decoding: bytes[index..<end], as: UTF8.self))
+            index = end + 1
+        }
+        return arguments.count == argc ? arguments : nil
+    }
+
     /// pid, its parent, its parent's parent… up to (not including) launchd.
     /// Bounded, in case a cycle ever appears from pid reuse mid-walk.
     public static func ancestry(of pid: pid_t, limit: Int = 32) -> [pid_t] {

@@ -15,10 +15,10 @@ final class AuditReportTests: XCTestCase {
 
     private func entry(_ program: ProgramLabel?, to remote: String = "93.184.216.34", port: Int = 443,
                        allowed: Bool = true, inbound: Bool = false, transport: String = "tcp",
-                       away: Bool = false, count: Int = 1) -> TrafficEntry {
+                       away: Bool = false, onLink: Bool? = nil, count: Int = 1) -> TrafficEntry {
         TrafficEntry(direction: inbound ? .inbound : .outbound, allowed: allowed, program: program,
                      remote: remote, port: port, transport: transport, whileAway: away,
-                     count: count, first: noon, last: noon)
+                     onLink: onLink, count: count, first: noon, last: noon)
     }
 
     private func day(_ entries: [TrafficEntry], on: Double = 36_000, closed: Double = 18_000) -> TrafficDay {
@@ -193,6 +193,36 @@ final class AuditReportTests: XCTestCase {
         XCTAssertEqual(Set(rules(report, .forInformation)), ["port-scan", "inbound"])
         XCTAssertEqual(report.refusedIn, 27)
         XCTAssertTrue(report.inbound.contains { $0.source == "192.168.1.40" && $0.fromLocalNetwork })
+    }
+
+    func testAVPNPeerOrAnIPv6NeighbourIsNotTheInternet() {
+        // A8: Tailscale peers (100.64/10) and devices on this Mac's own IPv6
+        // network were counted as the internet, so their probes read as an
+        // attack worth a look.
+        let tailscale = (1...12).map { entry(nil, to: "100.101.5.9", port: $0, allowed: false, inbound: true) }
+        let neighbour = (1...12).map {
+            entry(nil, to: "2001:db8:5:1::40", port: $0, allowed: false, inbound: true, onLink: true)
+        }
+        let report = AuditReport.build(day(tailscale + neighbour))
+        XCTAssertEqual(rules(report, .worthALook), [], "nothing from the internet")
+        XCTAssertEqual(rules(report, .forInformation), ["port-scan", "port-scan"])
+        XCTAssertTrue(report.inbound.allSatisfy(\.fromLocalNetwork))
+        XCTAssertEqual(Destination.of("100.64.0.1"), .sharedAddressSpace)
+        XCTAssertEqual(Destination.of("100.127.255.254"), .sharedAddressSpace)
+        XCTAssertEqual(Destination.of("100.128.0.1"), .internet, "only 100.64.0.0/10 is shared")
+        XCTAssertFalse(Destination.sameIPv6Network("10.0.0.1", "10.0.0.2"), "IPv6 only")
+    }
+
+    func testAScriptsGeneralToolIsNamedWithWhatRanIt() throws {
+        // A9: Xcode's python3 is a general tool too, and the report says
+        // what ran it.
+        var python = program("Python", kind: .apple, path:
+            "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/"
+            + "Resources/Python.app/Contents/MacOS/Python")
+        python.runBy = "running /Users/a/Library/.x/sync.py, started by launchd (a background job)"
+        let report = AuditReport.build(day([entry(python)]))
+        let finding = try XCTUnwrap(report.findings.first { $0.rule == "general-tool-online" })
+        XCTAssertTrue(finding.details.contains { $0.contains("/Users/a/Library/.x/sync.py") }, "\(finding.details)")
     }
 
     func testGapsInTheRecordAreSaid() {

@@ -165,8 +165,6 @@ Built on 2026-12-14. Its live path is gap G10 above.
 | A4 | Connections are counted, not sized: no bytes per program | Low | open | Add `nettop`-style counters if wanted |
 | A5 | The AI paragraph can still be wrong. It is labelled, sits above the computed findings, and never sets the headline; once given evidence lists it mixed ports between findings, so it is given only sentences | Low | accepted | n/a |
 | A7 | Chrome's own resolver and other apps that ask name servers themselves appear in the report (for information) | Low | accepted | n/a |
-| A8 | Inbound attempts from Tailscale peers (100.64.0.0/10) or on-link global IPv6 addresses count as "the internet" in the report, so they could look like a port scan | Low | open | Classify CGNAT and on-link prefixes as local |
-| A9 | The evidence for "a general tool connected" names the tool, not the script or parent that ran it | Low | open | Record the parent process |
 
 ## Strict mode (built 2026-12-15, never run as root)
 

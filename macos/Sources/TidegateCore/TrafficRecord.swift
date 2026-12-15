@@ -46,13 +46,19 @@ public struct ProgramLabel: Codable, Hashable, Sendable {
     public let signedBy: String
     /// Launched from an app you use (a Terminal download, a build).
     public let startedByUser: Bool
+    /// General tools only (`Rules.isGeneralTool`): the script it ran
+    /// and what started it, so the report can name the culprit, not just
+    /// `curl` (docs/09 A9). Never other arguments: those can hold passwords.
+    public var runBy: String? = nil
 
-    public init(name: String, path: String, kind: Kind, signedBy: String, startedByUser: Bool) {
+    public init(name: String, path: String, kind: Kind, signedBy: String, startedByUser: Bool,
+                runBy: String? = nil) {
         self.name = name
         self.path = path
         self.kind = kind
         self.signedBy = signedBy
         self.startedByUser = startedByUser
+        self.runBy = runBy
     }
 
     public init(program: Program, path: String) {
@@ -94,6 +100,9 @@ public struct TrafficEntry: Codable, Equatable, Sendable {
     public let port: Int
     public let transport: String
     public let whileAway: Bool
+    /// The far end shares this Mac's IPv6 network (/64): a neighbour with a
+    /// global address. nil in records from before 2026-12-15.
+    public var onLink: Bool? = nil
     public internal(set) var count: Int
     public internal(set) var first: Date
     public internal(set) var last: Date
@@ -108,7 +117,9 @@ public struct TrafficEntry: Codable, Equatable, Sendable {
     /// running later from a LaunchAgent (review, 2026-12-15).
     var owner: String {
         guard let program else { return "-" }
-        return program.key + (program.startedByUser ? " you" : " background")
+        // The same tool run by two scripts is two entries: each is evidence.
+        return program.key + (program.runBy.map { " by \($0)" } ?? "")
+            + (program.startedByUser ? " you" : " background")
     }
 
     /// Where an entry's servers go once its program has too many to list.
@@ -242,7 +253,9 @@ public final class TrafficRecorder: @unchecked Sendable {
             // Incoming: the port knocked on here. Outgoing: the service asked for.
             port: record.direction == .outbound ? record.remotePort : record.localPort,
             transport: record.transport == .tcp ? "tcp" : "udp",
-            whileAway: away, count: 1, first: time, last: time
+            whileAway: away,
+            onLink: Destination.sameIPv6Network(record.remoteAddress, record.localAddress) ? true : nil,
+            count: 1, first: time, last: time
         )
         lock.lock()
         rollOver(at: time)
@@ -541,7 +554,56 @@ public extension ProgramLabel {
     /// whether you started it (the same test the gate uses).
     static func of(pid: pid_t, knownApps: Set<String>) -> ProgramLabel? {
         guard let program = ProcessAttribution.program(pid: pid, knownApps: knownApps) else { return nil }
-        return ProgramLabel(program: program, path: ProcessFacts.path(of: pid) ?? "")
+        var label = ProgramLabel(program: program, path: ProcessFacts.path(of: pid) ?? "")
+        if Rules.isGeneralTool(label) {
+            label.runBy = runBy(pid: pid)
+        }
+        return label
+    }
+
+    /// Shells and interpreters: their first plain argument is the script.
+    static let interpreters: Set<String> = [
+        "sh", "bash", "zsh", "dash", "ksh", "tcsh", "csh", "fish", "python", "python3", "Python",
+        "perl", "ruby", "osascript", "node", "php", "tclsh", "expect", "swift",
+    ]
+
+    /// "running /tmp/x.py, started by bash (/Users/a/Library/.x/run.sh)".
+    static func runBy(
+        pid: pid_t,
+        arguments: (pid_t) -> [String]? = ProcessFacts.arguments(of:),
+        parent: (pid_t) -> pid_t? = ProcessFacts.parent(of:),
+        path: (pid_t) -> String? = ProcessFacts.path(of:)
+    ) -> String? {
+        var parts: [String] = []
+        if let script = script(pid, arguments: arguments, path: path) { parts.append("running \(script)") }
+        if let parentPID = parent(pid), parentPID > 0 {
+            let name = parentPID == 1 ? "launchd (a background job)"
+                : path(parentPID).map { displayName(path: $0, fallback: "pid \(parentPID)") } ?? "pid \(parentPID)"
+            let parentScript = parentPID == 1 ? nil : script(parentPID, arguments: arguments, path: path)
+            parts.append("started by \(name)" + (parentScript.map { " (\($0))" } ?? ""))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
+    /// The script an interpreter runs: its first argument that is not an
+    /// option. "inline code" when an option group holds `c` or `e` (`-c`,
+    /// `-lc`, `-e`): what follows is the code itself, and may hold a
+    /// password, so it is never recorded.
+    ///
+    /// GOTCHA: a command line is the program's own claim; malware can name
+    /// any script. Evidence to look at, never proof.
+    static func script(_ pid: pid_t, arguments: (pid_t) -> [String]?, path: (pid_t) -> String?) -> String? {
+        guard let executable = path(pid),
+              interpreters.contains(displayName(path: executable, fallback: "")),
+              let argv = arguments(pid) else { return nil }
+        for argument in argv.dropFirst() {
+            let isShortOptions = argument.hasPrefix("-") && !argument.hasPrefix("--")
+            if isShortOptions && argument.dropFirst().contains(where: { $0 == "c" || $0 == "e" }) {
+                return "inline code"
+            }
+            if !argument.hasPrefix("-") { return argument }
+        }
+        return nil
     }
 }
 

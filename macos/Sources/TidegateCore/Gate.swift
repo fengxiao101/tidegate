@@ -221,6 +221,10 @@ public enum Destination: Sendable {
     case linkLocal
     /// Private ranges: printers, NAS, the router, other devices.
     case localNetwork
+    /// 100.64.0.0/10, the shared address space of RFC 6598: peers on a VPN
+    /// such as Tailscale, or a provider's carrier-grade NAT. Not the open
+    /// internet, not quite your local network either.
+    case sharedAddressSpace
     /// Apple's own address blocks: 17.0.0.0/8, and 2620:149::/32 for IPv6
     /// (an ARIN allocation to Apple, announced by its AS714; docs/01 §24).
     /// Push, iCloud, time, Find My. Apple also serves from CDNs outside
@@ -241,6 +245,7 @@ public extension Destination {
             case (10, _), (192, 168): return .localNetwork
             case (172, 16...31): return .localNetwork
             case (17, _): return .appleNetwork
+            case (100, 64...127): return .sharedAddressSpace
             default: return .internet
             }
         }
@@ -254,5 +259,15 @@ public extension Destination {
             return .internet
         }
         return .internet
+    }
+
+    /// Both IPv6 and in the same /64: a neighbour on this Mac's own network,
+    /// even with a global address (docs/09 A8). Never true for IPv4.
+    static func sameIPv6Network(_ first: String, _ second: String) -> Bool {
+        var a = in6_addr(), b = in6_addr()
+        guard inet_pton(AF_INET6, first, &a) == 1, inet_pton(AF_INET6, second, &b) == 1 else { return false }
+        let prefixA = withUnsafeBytes(of: a) { Array($0.prefix(8)) }
+        let prefixB = withUnsafeBytes(of: b) { Array($0.prefix(8)) }
+        return prefixA == prefixB
     }
 }

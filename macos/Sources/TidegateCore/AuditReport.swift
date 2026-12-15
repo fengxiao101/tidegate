@@ -185,7 +185,7 @@ extension AuditReport {
                 source: source,
                 attempts: rows.map(\.count).reduce(0, +),
                 ports: Array(Set(rows.map(\.port))).sorted().prefix(6).map { $0 },
-                fromLocalNetwork: isLocal(source)
+                fromLocalNetwork: rows.contains(where: isLocal)
             )
         }
         .sorted { ($0.attempts, $1.source) > ($1.attempts, $0.source) }
@@ -194,9 +194,15 @@ extension AuditReport {
 
     static func isLocal(_ address: String) -> Bool {
         switch Destination.of(address) {
-        case .loopback, .linkLocal, .localNetwork: true
+        case .loopback, .linkLocal, .localNetwork, .sharedAddressSpace: true
         case .appleNetwork, .internet: false
         }
+    }
+
+    /// The far end is nearby: a local or VPN address, or a neighbour on this
+    /// Mac's own IPv6 network (docs/09 A8: these looked like the internet).
+    static func isLocal(_ entry: TrafficEntry) -> Bool {
+        entry.onLink == true || isLocal(entry.remote)
     }
 
     /// A name or path from the record, safe to show: printable characters
@@ -256,13 +262,21 @@ enum Rules {
         return path.split(separator: "/").dropLast().contains { $0.hasPrefix(".") }
     }
 
-    static func outside(_ entry: TrafficEntry) -> Bool { !AuditReport.isLocal(entry.remote) }
+    static func outside(_ entry: TrafficEntry) -> Bool { !AuditReport.isLocal(entry) }
 
     /// Apple's general command-line tools and interpreters (curl, nc, ssh,
     /// osascript, python3, bash…): signed by Apple, and the usual way script
     /// malware reaches the internet without a binary of its own.
+    ///
+    /// Also Apple's developer tools: `/usr/bin/python3` is a stub that runs
+    /// Xcode's or the Command Line Tools' Python, so the process found is
+    /// there, not in /usr/bin (measured 2026-12-15, docs/09 A9).
     static func isGeneralTool(_ program: ProgramLabel) -> Bool {
-        program.kind == .apple && (program.path.hasPrefix("/usr/bin/") || program.path.hasPrefix("/bin/"))
+        guard program.kind == .apple else { return false }
+        let path = program.path
+        return path.hasPrefix("/usr/bin/") || path.hasPrefix("/bin/")
+            || path.hasPrefix("/Library/Developer/CommandLineTools/")
+            || (path.hasPrefix("/Applications/Xcode") && path.contains(".app/Contents/Developer/"))
     }
 
     static func grouped(_ entries: [TrafficEntry]) -> [(ProgramLabel, [TrafficEntry])] {
@@ -352,7 +366,9 @@ enum Rules {
                     + "\(plural(Set(rows.map(\.remote)).count, "server", "servers")) without you starting "
                     + "it. Scripts left behind by unwanted software work this way; so do some "
                     + "updaters and scheduled jobs you may have set up.",
-                details: [identity(program), "connected to: \(Rules.servers(rows))"],
+                details: [identity(program)]
+                    + (program.runBy.map { ["run by: " + AuditReport.quoted($0, limit: 160)] } ?? [])
+                    + ["connected to: \(Rules.servers(rows))"],
                 subject: everydayName(program),
                 everyday: "It went online without you starting it."
             )
@@ -479,11 +495,11 @@ enum Rules {
         var findings: [AuditReport.Finding] = bySource.compactMap { source, rows in
             let ports = Set(rows.map(\.port))
             guard ports.count >= scanThreshold else { return nil }
-            let local = AuditReport.isLocal(source)
+            let local = rows.contains(where: AuditReport.isLocal)
             return AuditReport.Finding(
                 level: local ? .forInformation : .worthALook, rule: "port-scan",
                 plain: local
-                    ? "A device on your local network (\(source)) probed \(ports.count) different ports on "
+                    ? "A device on your local network or VPN (\(source)) probed \(ports.count) different ports on "
                         + "this Mac. Tidegate refused them all. Some printers and apps do this; repeated scans are not normal."
                     : "\(source) on the internet probed \(ports.count) different ports on this Mac, "
                         + "looking for a way in. Tidegate refused them all.",
@@ -491,7 +507,7 @@ enum Rules {
                           + ports.sorted().prefix(12).map(String.init).joined(separator: ", ")]
             )
         }
-        let fromInternet = knocks.filter { !AuditReport.isLocal($0.remote) }
+        let fromInternet = knocks.filter(outside)
         if !fromInternet.isEmpty {
             findings.append(AuditReport.Finding(
                 level: .forInformation, rule: "inbound",

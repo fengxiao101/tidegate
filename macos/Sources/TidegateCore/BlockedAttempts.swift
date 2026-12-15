@@ -52,6 +52,7 @@ public struct PflogRecord: Equatable, Sendable {
     public var remoteAddress: String { direction == .outbound ? destination : source }
     public var remotePort: Int { direction == .outbound ? destinationPort : sourcePort }
     public var localPort: Int { direction == .outbound ? sourcePort : destinationPort }
+    public var localAddress: String { direction == .outbound ? source : destination }
 
     /// A new connection out that OUR gate dropped: the only records the away
     /// opener acts on. Another anchor's logged drops are not ours to undo.

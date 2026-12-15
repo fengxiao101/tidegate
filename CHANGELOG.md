@@ -177,6 +177,14 @@ will be listed here.
   refresh at once. Waits that earn something (learning an app) do not. Two
   worse cases found on the way: the daemon slept for as long as the clock
   had gone back, and more than 71 minutes back crashed it. Both clamped.
+- **A8: VPN peers and IPv6 neighbours are no longer "the internet" in the
+  report.** Tailscale's `100.64.0.0/10` and devices in this Mac's own IPv6
+  /64 are counted as nearby, so their probes no longer read as an attack.
+- **A9: the report names what ran a built-in tool.** For `curl`, `bash`,
+  `python3` and the like it records the script and what started it, never
+  other arguments (which can hold passwords; `-c` code is "inline code").
+  Xcode's `python3`, which runs from Xcode rather than `/usr/bin`, was
+  not counted as a general tool at all; now it is.
 
 ### Fixed (found by the first root run in a VM, by a four-part audit, and by the gap register)
 
