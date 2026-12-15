@@ -91,7 +91,7 @@ is currently implemented.
 - [Changelog](../CHANGELOG.md): released behavior and compatibility notes.
 - [Contributing](../CONTRIBUTING.md): checks and safety rules for changes.
 - [Security](../SECURITY.md): private reporting for possible bypasses.
-- [License](../LICENSE): MIT.
+- [License](../LICENSE): all rights reserved; use needs written permission.
 
 ## Documentation rule
 

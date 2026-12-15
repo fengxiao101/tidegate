@@ -1,5 +1,9 @@
 # Contributing
 
+Tidegate is not open source (see [LICENSE](LICENSE)). By sending a change,
+you agree that the copyright holder may use, relicense and sell it as part of
+Tidegate.
+
 Run every check before sending a change:
 
 ```bash

@@ -8,6 +8,9 @@ will be listed here.
 
 ### Direction
 
+- **Licence changed from MIT to all rights reserved** (2026-12-15). The
+  code stays public to read; using or redistributing it needs written
+  permission. Copies released before this date keep their MIT licence.
 - **Tidegate is becoming an on-demand internet gate for security**: on
   means the Mac's internet is closed until something you are doing needs
   it; off means normal internet. Design and phases:

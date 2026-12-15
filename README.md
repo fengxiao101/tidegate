@@ -2,7 +2,7 @@
 
 [![checks](https://github.com/fengxiao101/tidegate/actions/workflows/checks.yml/badge.svg)](https://github.com/fengxiao101/tidegate/actions/workflows/checks.yml)
 [![release](https://img.shields.io/github/v/release/fengxiao101/tidegate)](https://github.com/fengxiao101/tidegate/releases)
-[![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![license: all rights reserved](https://img.shields.io/badge/license-all%20rights%20reserved-lightgrey)](LICENSE)
 
 **Internet only when you need it. A computer that is closed to the internet
 the rest of the time.**
@@ -432,5 +432,8 @@ changes are in the [changelog](CHANGELOG.md).
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Tidegate comes with no warranty, which matters
-more than usual for software whose purpose is to interrupt network access.
+All rights reserved: see [LICENSE](LICENSE). The code is public to read and
+review, not to use. Using, copying or redistributing it needs written
+permission; ask in an issue. Versions published before 2026-12-15 were MIT.
+Tidegate comes with no warranty, which matters more than usual for software
+whose purpose is to interrupt network access.
