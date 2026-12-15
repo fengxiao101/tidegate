@@ -126,7 +126,7 @@ Closed on 2026-12-14:
 | E1 | **Audit fixes not re-run in the VM:**<br>• the localhost fix;<br>• Uninstall from the menu;<br>• setup's new checks (honest rollback, refusing an existing install, trial-fired check, pinning) | High | needs VM | Re-run `ops/vm-app-proof.sh` with the current build (it still drives the old quick-pause file and needs updating for XPC) |
 | E2 | The CLI VM proof (`ops/vm-proof.sh`: reboots, tampering, unlocks) has never run | Medium | needs VM | Roadmap |
 | E3 | `selftest` racing the daemon's tick can give a false NOT ENFORCED. Setup retries once; not fixed | Low | open | Nested anchor for the test (roadmap) |
-| E4 | A *replaced* anchor is not detected, only an emptied one | Low | open | Roadmap |
+| E4 | A *replaced* anchor is now noticed (2026-12-15) as well as an emptied one: our ruleset as pf prints it (`pfctl -nv`) is compared with pf's live listing (`-sr`), and a difference is recorded in the ledger and restored by the same apply. Unmeasured: that `-sr` prints exactly what `-nv` does; if not, each distinct listing is still reported only once per run | Low | fixed in code; needs VM | Run `pfctl -a tidegate -f` with altered rules in the VM and read the ledger |
 | E5 | Root defeats the layer; the boot window before the first tick; the Login Items switch | n/a | accepted | Documented in `macos/README.md` |
 | E6 | Small parsing differences between the box and the Mac (duplicate keys, BOM, whitespace) | Low | accepted | Recorded in the roadmap |
 

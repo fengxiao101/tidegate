@@ -49,6 +49,10 @@ public protocol PfLoader: Sendable {
     /// paper over — a load is a full replacement, so afterwards the
     /// anchor looks identical whether or not it had been emptied.
     func anchorRules() throws -> String
+    /// `ruleset`'s rules as pf prints them, the form `anchorRules` uses
+    /// ("port 68" reads back as "port = 68"). Table declarations are left
+    /// out: a live listing does not show them. Needs no root.
+    func normalized(_ ruleset: String) throws -> [String]
     /// Is pf filtering at all? Root only.
     func isEnabled() throws -> Bool
     /// Turn pf on if it is off. True if this call is what turned it on.
@@ -274,6 +278,15 @@ public struct Pfctl: PfLoader, GateSwitch, AwayRules, Sendable {
             throw PfctlError("could not read \(path)")
         }
         return text
+    }
+
+    public func normalized(_ ruleset: String) throws -> [String] {
+        let result = try run(["-a", PfRuleset.anchor, "-n", "-v", "-f", "-"], input: ruleset)
+        guard result.status == 0 else {
+            throw PfctlError("pf could not parse the ruleset: \(result.complaint)")
+        }
+        return result.stdout.split(separator: "\n").map(String.init)
+            .filter { !$0.isEmpty && !$0.hasPrefix("table ") }
     }
 
     public func anchorRules() throws -> String {

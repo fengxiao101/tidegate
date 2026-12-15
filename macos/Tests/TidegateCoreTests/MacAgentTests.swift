@@ -48,6 +48,11 @@ private final class FakePfctl: PfLoader, @unchecked Sendable {
         if rejectSyntax { throw PfctlError("stdin:1: syntax error") }
     }
 
+    /// The real normalisation needs pfctl; here rule text stands for itself.
+    func normalized(_ ruleset: String) throws -> [String] {
+        PfRuleset.ruleLines(ruleset).filter { !$0.hasPrefix("table ") }
+    }
+
     func load(_ ruleset: String) throws {
         try check(ruleset)
         if failLoads > 0 {
@@ -733,6 +738,40 @@ final class TamperingWithTheAnchorTests: XCTestCase {
         let applied = try agent(pfctl, ledger: ledger).apply(at: mondayTenAM, commit: true)
 
         XCTAssertNotNil(applied.tampered)
+        XCTAssertEqual(ledger.count(of: LedgerEvent.enforcementRestored), 1)
+    }
+
+    func testAReplacedAnchorIsNoticedAndRecorded() throws {
+        // E4: someone loads their own rules into our anchor, say the same
+        // ones without the final block.
+        let (ledger, path) = temporaryLedger()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let pfctl = FakePfctl()
+        let text = try blockingRuleset()
+        pfctl.persisted = [text]
+        pfctl.anchorLoaded = PfRuleset.ruleLines(text).dropLast().joined(separator: "\n")
+
+        let applied = try agent(pfctl, ledger: ledger).apply(at: mondayTenAM, commit: true)
+
+        XCTAssertTrue(applied.tampered?.contains("other than the ones written down") == true,
+                      applied.tampered ?? "nil")
+        XCTAssertEqual(ledger.count(of: LedgerEvent.enforcementRestored), 1)
+    }
+
+    func testTheSameReplacedListingIsRecordedOnce() throws {
+        // If pf's live listing ever differs from its printed form for some
+        // reason of its own, every tick would see a "replacement": the
+        // ledger must not fill with them.
+        let (ledger, path) = temporaryLedger()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let pfctl = FakePfctl()
+        let text = try blockingRuleset()
+        pfctl.persisted = [text]
+        pfctl.anchorLoaded = "pass out quick all\n# \(UUID())"   // unique to this test
+        let subject = try agent(pfctl, ledger: ledger)
+        _ = try subject.apply(at: mondayTenAM, commit: true)
+        pfctl.persisted = [text]
+        _ = try subject.apply(at: mondayTenAM, commit: true)
         XCTAssertEqual(ledger.count(of: LedgerEvent.enforcementRestored), 1)
     }
 

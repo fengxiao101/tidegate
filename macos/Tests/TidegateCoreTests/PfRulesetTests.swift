@@ -245,6 +245,20 @@ final class PfRulesetTests: XCTestCase {
                        "a stateless logged rule logs every packet")
     }
 
+    func testTheRealPfctlPrintsTheRulesALiveListingShows() throws {
+        // E4: the replaced-anchor check compares this with `pfctl -sr`.
+        // Real pfctl, no root: one printed line per rule, tables left out,
+        // and pf's own wording ("port = 68"), not ours.
+        let pfctl = Pfctl(dryRun: true)
+        let text = PfRuleset.buildGate(policy: try policy(exempt: ["203.0.113.7"]))
+        let printed = try pfctl.normalized(text)
+        XCTAssertFalse(printed.isEmpty)
+        XCTAssertFalse(printed.contains { $0.hasPrefix("table ") }, "a live listing has no tables")
+        XCTAssertTrue(printed.contains("block drop out log quick all"), printed.joined(separator: "\n"))
+        XCTAssertNotEqual(printed, PfRuleset.ruleLines(text).filter { !$0.hasPrefix("table ") },
+                          "pf rewords rules, which is why our own text is not compared")
+    }
+
     func testAConnectionRuleIsExactAndParsesWithTheRealPfctl() throws {
         let tcp = OpenConnection(BlockedAttempt(transport: .tcp, localAddress: "192.168.1.126", localPort: 54458,
                                                 remoteAddress: "93.184.216.34", remotePort: 443))

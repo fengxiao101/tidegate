@@ -342,16 +342,42 @@ public struct MacAgent {
         guard !repairedReference, pfIsHealthy else { return nil }
         guard let written = pfctl.persistedRuleset(),
               !PfRuleset.ruleLines(written).isEmpty else { return nil }
-        guard let live = try? pfctl.anchorRules(),
-              PfRuleset.ruleLines(live).isEmpty else { return nil }
+        guard let live = try? pfctl.anchorRules() else { return nil }
 
-        let note = "our anchor held no rules although \(PfRuleset.ruleLines(written).count) "
-            + "were written down. Restored by this apply. Something on this machine "
-            + "removed them: `pfctl -a \(PfRuleset.anchor) -F rules`, a crash, or a "
-            + "reboot that did not load our anchor file."
+        let note: String
+        if PfRuleset.ruleLines(live).isEmpty {
+            note = "our anchor held no rules although \(PfRuleset.ruleLines(written).count) "
+                + "were written down. Restored by this apply. Something on this machine "
+                + "removed them: `pfctl -a \(PfRuleset.anchor) -F rules`, a crash, or a "
+                + "reboot that did not load our anchor file."
+        } else if anchorWasReplaced(written: written, live: live) {
+            note = "our anchor held rules other than the ones written down. Restored by "
+                + "this apply. Something on this machine loaded its own: "
+                + "`pfctl -a \(PfRuleset.anchor) -f …`."
+        } else {
+            return nil
+        }
         ledger?.record(LedgerEvent.enforcementRestored, detail: ["detail": note])
         return note
     }
+
+    /// Our ruleset as pf prints it (`-nv`) against pf's listing of the
+    /// anchor (`-sr`): the same printer over the same rules, so only a real
+    /// difference counts. Comparing our own text would raise the alarm on
+    /// every tick ("port 68" lists as "port = 68"), and pf's printed form
+    /// cannot even be parsed again (`flags S/SA` without `proto tcp`).
+    ///
+    /// VM-TEST: that `-sr` prints exactly what `-nv` does (docs/09 E4). In
+    /// case it does not, each distinct listing is reported once per run of
+    /// the service, so a printing difference cannot flood the ledger.
+    func anchorWasReplaced(written: String, live: String) -> Bool {
+        guard let expected = try? pfctl.normalized(written) else { return false }
+        let actual = PfRuleset.ruleLines(live)
+        guard expected != actual else { return false }
+        return Self.replacedListings.firstTime(actual)
+    }
+
+    static let replacedListings = SeenOnce()
 
     /// The line that goes in the ruleset and the log when an unlock, rather
     /// than the schedule, decided the mode.
@@ -930,5 +956,17 @@ public struct MacAgent {
             return outcome
         }
         return .pass
+    }
+}
+
+/// Remembers what it has been shown, so a repeat is reported once.
+final class SeenOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seen: Set<[String]> = []
+
+    /// True the first time `value` is shown, false after.
+    func firstTime(_ value: [String]) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return seen.insert(value).inserted
     }
 }
