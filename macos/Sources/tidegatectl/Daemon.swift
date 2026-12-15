@@ -565,7 +565,14 @@ func runDaemon(_ options: Options) throws -> Int32 {
         // rather than go quiet and look merely stale.
         var applied: Applied?
         var summary = "FAILED CLOSED (\(lastPolicyError ?? "policy unreadable"))"
-        if let agent {
+        // `selftest` has its block loaded: re-applying now would lift it and
+        // fail the test (E3). The lease ends by itself within two minutes.
+        let selfTesting = options.commit && SelfTestLease.isHeld(at: decidedAt)
+        if selfTesting, lastState != "selftest" {
+            log("state: selftest running, ticks paused")
+            lastState = "selftest"
+        }
+        if let agent, !selfTesting {
             let result = tick(
                 agent, at: decidedAt, commit: options.commit, quickPause: request.request
             )
@@ -587,7 +594,7 @@ func runDaemon(_ options: Options) throws -> Int32 {
             applied = result.applied
             summary = result.state
         }
-        if options.commit {
+        if options.commit, !selfTesting {
             recordServiceStatus(applied: applied, summary: summary, request: request,
                                 gate: gate.state, blockedUnknown: gateLog.blockedUnknown)
         }

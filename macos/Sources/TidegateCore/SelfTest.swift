@@ -10,10 +10,10 @@
 // (a load that fails throws before changing anything) — but a SIGKILL
 // during the test leaves the block loaded.
 //
-// GOTCHA: the daemon re-applies the schedule's rules every tick (30 s). Run
-// while the schedule allows, a tick mid-test lifts the test's block, and the
-// verdict is a false NOT ENFORCED. Run right after a tick (vm-proof.sh does);
-// a lasting fix needs the test's rules out of the daemon's way (docs/05).
+// GOTCHA: the daemon re-applies the schedule's rules every tick (30 s), and
+// a tick mid-test would lift the test's block: a false NOT ENFORCED. So the
+// test holds a lease while its block is loaded, and the daemon skips its
+// ticks until it ends (SelfTestLease below, docs/09 E3).
 //
 // RECOVERY: InstallPaths.recovery — stop both jobs first, then flush.
 
@@ -73,14 +73,20 @@ public struct SelfTest {
     public let targets: [ProbeTarget]
     public let timeout: TimeInterval
 
+    /// Where to hold the lease that keeps the daemon off the test's block;
+    /// nil (tests, no daemon) holds none.
+    let leasePath: String?
+
     public init(
         agent: MacAgent,
         targets: [ProbeTarget] = ProbeTarget.defaults,
-        timeout: TimeInterval = 3
+        timeout: TimeInterval = 3,
+        leasePath: String? = nil
     ) {
         self.agent = agent
         self.targets = targets
         self.timeout = timeout
+        self.leasePath = leasePath
     }
 
     private func survey() -> Survey {
@@ -164,6 +170,13 @@ public struct SelfTest {
         var other = ExternalProbe.Result.unavailable("not reached")
         var established = HeldConnection.Attempt.failed("no working connection beforehand")
         var restoreFailure: Error?
+        // Taken first, so no tick lands between the load and the probes. Not
+        // fatal if it cannot be written: the race it prevents is a false
+        // NOT ENFORCED, never a false PROVEN.
+        if let leasePath {
+            try? SelfTestLease.take(until: Date().addingTimeInterval(SelfTestLease.testSeconds), path: leasePath)
+        }
+        defer { leasePath.map(SelfTestLease.release(path:)) }
         // A failed load throws from here having changed nothing; once it has
         // loaded, nothing before restore() can throw.
         try agent.pfctl.load(PfRuleset.build(policy: agent.policy, mode: .blockAll))
@@ -207,5 +220,36 @@ public struct SelfTest {
             + "and reachable again after. The rules stop packets on this "
             + "machine."
         )
+    }
+}
+
+/// While `selftest` has its block loaded, the daemon skips its ticks, which
+/// would otherwise put the schedule's rules back mid-test (docs/09 E3).
+///
+/// A root-only file holding a deadline. Past the deadline, or further ahead
+/// than any test lasts, or unreadable, it is ignored: a test killed halfway
+/// cannot keep the daemon away for longer than that, and the next tick then
+/// restores the schedule.
+public enum SelfTestLease {
+    /// Probes take three timeouts of 3 s each, plus curl's: 90 s is ample.
+    public static let testSeconds: TimeInterval = 90
+    /// The longest lease honoured, whatever the file says.
+    public static let maximumSeconds: TimeInterval = 120
+
+    struct Lease: Codable { let until: Date }
+
+    public static func take(until deadline: Date, path: String = InstallPaths.selfTestLease) throws {
+        try AtomicFile.writeJSON(Lease(until: deadline), to: path, mode: 0o600)
+    }
+
+    public static func release(path: String = InstallPaths.selfTestLease) {
+        try? FileManager.default.removeItem(atPath: path)
+    }
+
+    public static func isHeld(at now: Date, path: String = InstallPaths.selfTestLease) -> Bool {
+        guard let data = FileManager.default.contents(atPath: path),
+              let lease = try? JSONDecoder().decode(Lease.self, from: data) else { return false }
+        let left = lease.until.timeIntervalSince(now)
+        return left > 0 && left <= maximumSeconds
     }
 }

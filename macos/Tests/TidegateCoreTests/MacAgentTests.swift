@@ -487,6 +487,49 @@ final class SelfTestTests: XCTestCase {
         XCTAssertFalse(restored)
     }
 
+    /// E3: while the test's block is loaded, the daemon must not re-apply
+    /// over it. The lease is held from before the load to after restore.
+    func testTheLeaseIsHeldWhileTheBlockIsLoaded() throws {
+        // A listener here, so the target is reachable "before" and the test
+        // goes on to load its block (the fake pf blocks nothing).
+        let listener = socket(AF_INET, SOCK_STREAM, 0)
+        defer { close(listener) }
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(listener, $0, length) == 0 && listen(listener, 8) == 0
+                    && getsockname(listener, $0, &length) == 0
+            }
+        }
+        let here = [ProbeTarget(host: "127.0.0.1", port: UInt16(bigEndian: address.sin_port), label: "here")]
+        let lease = NSTemporaryDirectory() + "lease-\(UUID().uuidString).json"
+        let pfctl = FakePfctl()
+        var heldDuringRestore = false
+        _ = try SelfTest(agent: try agent(pfctl), targets: here, timeout: 1, leasePath: lease)
+            .run(restore: { heldDuringRestore = SelfTestLease.isHeld(at: Date(), path: lease) })
+        XCTAssertFalse(pfctl.loaded.isEmpty, "premise: the block was loaded")
+        XCTAssertTrue(heldDuringRestore)
+        XCTAssertFalse(SelfTestLease.isHeld(at: Date(), path: lease), "released afterwards")
+    }
+
+    func testALeaseIsHonouredOnlyWithinItsBounds() throws {
+        // A killed test must not keep the daemon away for long.
+        let lease = NSTemporaryDirectory() + "lease-\(UUID().uuidString).json"
+        defer { SelfTestLease.release(path: lease) }
+        let now = Date()
+        XCTAssertFalse(SelfTestLease.isHeld(at: now, path: lease), "no file")
+        try SelfTestLease.take(until: now.addingTimeInterval(60), path: lease)
+        XCTAssertTrue(SelfTestLease.isHeld(at: now, path: lease))
+        XCTAssertFalse(SelfTestLease.isHeld(at: now.addingTimeInterval(61), path: lease), "past its deadline")
+        try SelfTestLease.take(until: now.addingTimeInterval(86_400), path: lease)
+        XCTAssertFalse(SelfTestLease.isHeld(at: now, path: lease), "a day ahead is not a test")
+        try Data("{ junk".utf8).write(to: URL(fileURLWithPath: lease))
+        XCTAssertFalse(SelfTestLease.isHeld(at: now, path: lease), "unreadable")
+    }
+
     func testADryRunTouchesNothing() throws {
         let pfctl = FakePfctl()
         let report = try SelfTest(agent: try agent(pfctl), targets: blackhole, timeout: 1).plan()

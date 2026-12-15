@@ -200,6 +200,10 @@ will be listed here.
   other arguments (which can hold passwords; `-c` code is "inline code").
   Xcode's `python3`, which runs from Xcode rather than `/usr/bin`, was
   not counted as a general tool at all; now it is.
+- **E3: `selftest` no longer races the daemon.** While its block is loaded
+  it holds a short lease, and the daemon skips its ticks until the lease
+  ends, so a tick can no longer lift the block mid-test and report a false
+  NOT ENFORCED. A lease is honoured for two minutes at most.
 - **E4: rules swapped into Tidegate's anchor are noticed, not only rules
   removed.** Each apply compares pf's live listing with our ruleset as pf
   prints it, records a difference in the ledger, and puts our rules back.

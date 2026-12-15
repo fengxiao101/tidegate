@@ -62,6 +62,9 @@ public enum InstallPaths {
     /// The menu's quick pause, kept by root now (it was a file in the
     /// user's home that any of their programs could write: docs/09, M1).
     public static let quickPause = "/var/db/tidegate/quick-pause.json"
+    /// Held by `selftest` while its block is loaded, so the daemon does not
+    /// re-apply over it (SelfTestLease, docs/09 E3).
+    public static let selfTestLease = "/var/db/tidegate/selftest-lease.json"
     /// The installed app's code-signing requirement, pinned by setup. Only
     /// an app meeting it may use the control channel (Control.swift).
     public static let appRequirement = "/etc/tidegate/app-requirement"

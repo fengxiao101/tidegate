@@ -91,6 +91,7 @@ TRAFFIC_SWIFT = ROOT / "macos/Sources/TidegateCore/TrafficRecord.swift"
 CLOCK_WATCH_SWIFT = ROOT / "macos/Sources/TidegateCore/ClockWatch.swift"
 MENU_STATE_SWIFT = ROOT / "macos/Sources/TidegateCore/MenuState.swift"
 DIAGNOSTICS_SWIFT = ROOT / "macos/Sources/TidegateCore/Diagnostics.swift"
+SELFTEST_SWIFT = ROOT / "macos/Sources/TidegateCore/SelfTest.swift"
 DAEMON_TICK_SWIFT = ROOT / "macos/Sources/TidegateCore/DaemonTick.swift"
 STOPPED_SWIFT = ROOT / "macos/Sources/TidegateCore/StoppedPrograms.swift"
 
@@ -685,6 +686,11 @@ _TABLE = [
      "                && (entry.remoteAddress == nil || entry.remoteAddress == remoteAddress)", "full"),
     ("swift", SOCKETS_SWIFT, "review: a shared port names one of its holders",
      "        return pids.count == 1 ? pids.first : nil", "        return pids.first", "full"),
+    ("swift", SELFTEST_SWIFT, "E3: selftest holds no lease, so a tick lifts its block",
+     "            try? SelfTestLease.take(until: Date().addingTimeInterval(SelfTestLease.testSeconds), path: leasePath)",
+     "            _ = leasePath", "full"),
+    ("swift", SELFTEST_SWIFT, "E3: any lease is honoured, however far ahead",
+     "        return left > 0 && left <= maximumSeconds", "        return left > 0", "full"),
     ("swift", AGENT_SWIFT, "E4: a replaced anchor goes unnoticed",
      "        } else if anchorWasReplaced(written: written, live: live) {", "        } else if false {", "full"),
     ("swift", AGENT_SWIFT, "E4: the same replaced listing floods the ledger",

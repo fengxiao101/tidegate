@@ -442,7 +442,9 @@ func runProbe(_ options: Options) throws -> Int32 {
 
 func runSelfTest(_ options: Options) throws -> Int32 {
     let agent = try makeAgent(options)
-    let test = SelfTest(agent: agent)
+    // The lease keeps the daemon from re-applying over the test's block;
+    // only a committed run loads one.
+    let test = SelfTest(agent: agent, leasePath: options.commit ? InstallPaths.selfTestLease : nil)
 
     let report: SelfTestReport
     if options.commit {
