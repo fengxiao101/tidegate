@@ -127,6 +127,36 @@ class CountingIsCheap(unittest.TestCase):
         os.replace(replacement, self.path)
         self.assertEqual(self.log.count(audit.EMERGENCY_USED), 3)
 
+    def test_an_append_reads_only_the_new_lines(self):
+        # B9: a full re-read after every line cost 0.5 s of CPU at 100k lines.
+        self.path.write_bytes(self.NOISE * 1000)
+        self.assertEqual(self.log.count(audit.EMERGENCY_USED), 0)
+        self.log.record(audit.EMERGENCY_USED, T0)
+        with mock.patch.object(audit, "_parse_line", wraps=audit._parse_line) as parse:
+            self.assertEqual(self.log.count(audit.EMERGENCY_USED), 1)
+        self.assertEqual(parse.call_count, 1, "only the appended line")
+
+    def test_a_line_still_being_written_is_counted_once(self):
+        # Counted if it already parses, as a full read does (the Mac agrees,
+        # ledger-cases.json), and not again once its newline arrives.
+        line = b'{"at": "2026-12-07T09:00:00+00:00", "kind": "emergency_used"}'
+        self.path.write_bytes(line)
+        self.assertEqual(self.log.count(audit.EMERGENCY_USED), 1)
+        with self.path.open("ab") as handle:
+            handle.write(b"\n")
+        self.assertEqual(self.log.count(audit.EMERGENCY_USED), 1)
+        self.log.record(audit.EMERGENCY_USED, T0)
+        self.assertEqual(self.log.count(audit.EMERGENCY_USED), 2)
+
+    def test_a_shorter_file_is_counted_again(self):
+        self.log.record(audit.EMERGENCY_USED, T0)
+        self.log.record(audit.EMERGENCY_USED, T0)
+        self.assertEqual(self.log.count(audit.EMERGENCY_USED), 2)
+        with self.path.open("r+b") as handle:
+            handle.truncate(0)
+            handle.write(b'{"at": "2026-12-07T09:00:00+00:00", "kind": "emergency_used"}\n')
+        self.assertEqual(self.log.count(audit.EMERGENCY_USED), 1)
+
     def test_a_kind_that_is_not_a_string_is_skipped_not_fatal(self):
         self.path.write_text('{"kind": ["emergency_used"]}\n{"kind": "emergency_used"}\n')
         self.assertEqual(self.log.count(audit.EMERGENCY_USED), 1)

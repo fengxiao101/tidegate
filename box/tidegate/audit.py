@@ -83,8 +83,10 @@ class AuditLog:
     def __init__(self, path: Path | str = DEFAULT_PATH, *, dry_run: bool = False):
         self.path = Path(path)
         self.dry_run = dry_run
-        #: count()'s cache: the file signature the counts were taken at.
-        self._counted_for: tuple | None = None
+        #: count()'s cache: which file (device, inode), how far into it the
+        #: counts go (a line boundary), and the counts up to there.
+        self._counted_file: tuple | None = None
+        self._counted_to = 0
         self._counts: Counter[str] = Counter()
         self._cache_lock = threading.Lock()
 
@@ -108,11 +110,11 @@ class AuditLog:
         except OSError as exc:
             logger.warning("could not write audit event %s: %s", kind, exc)
 
-    def _records(self) -> Iterator[dict]:
-        """Every line that parses as a JSON object, one at a time. The one
-        place the file is read, so `events` and `count` cannot disagree about
-        what is in it. Streamed: reading the whole file into a list cost
-        64 MB at 100k lines, on every status page load."""
+    def _lines(self, offset: int = 0) -> Iterator[tuple[int, bytes]]:
+        """(number, raw line) from byte `offset`, one at a time. The one place
+        the file is read, so `events` and `count` cannot disagree about what
+        is in it. Streamed: reading the whole file into a list cost 64 MB at
+        100k lines, on every status page load."""
         try:
             # Binary lines split on b"\n" only — never str.splitlines(),
             # which also breaks on \x0b, \x0c, \x1c-\x1e, \x85 and U+2028/9. A
@@ -120,14 +122,20 @@ class AuditLog:
             # gave this layer a different count from the Mac's, for the same
             # file. Pinned by shared/conformance/ledger-cases.json.
             with self.path.open("rb") as handle:
+                handle.seek(offset)
                 for number, raw in enumerate(handle, 1):
-                    data = _parse_line(raw, number)
-                    if data is not None:
-                        yield data
+                    yield number, raw
         except FileNotFoundError:
             return
         except OSError as exc:
             logger.warning("could not read audit log: %s", exc)
+
+    def _records(self) -> Iterator[dict]:
+        """Every line that parses as a JSON object."""
+        for number, raw in self._lines():
+            data = _parse_line(raw, number)
+            if data is not None:
+                yield data
 
     def events(self) -> list[Event]:
         """Every event whose timestamp is readable. A truncated last line
@@ -153,22 +161,48 @@ class AuditLog:
         safe direction — and it is what the Mac's ledger counts for the same
         file, so the two layers agree.
 
-        Every kind is counted in one pass and kept until the file changes:
-        the floor is asked on every tick, transaction and status page load.
+        Every kind is counted in one pass and kept. After an append only the
+        new lines are read (docs/09 B9: a full re-read after every line cost
+        0.5 s of CPU at 100k lines). A different file, or a shorter one, is
+        counted again from the start.
+
+        BYPASS: a line rewritten in place, above what was already counted,
+        is not seen until the service restarts. The ledger is append-only and
+        root's; such an edit can only lower the true count, and the floor
+        keeps the higher one.
         """
-        signature = _signature(self.path)
+        file = _identity(self.path)
+        if file is None:
+            return 0
+        identity, size = file
         with self._cache_lock:
-            if signature is not None and self._counted_for == signature:
-                return self._counts[kind]
-        # Stat first, read second: lines appended in between are counted
-        # under the older signature, which only ever over-counts, and the
-        # next call sees a new signature and counts again.
-        counts: Counter[str] = Counter(
-            data["kind"] for data in self._records() if isinstance(data.get("kind"), str)
-        )
+            if self._counted_file == identity and size >= self._counted_to:
+                start, counts = self._counted_to, Counter(self._counts)
+            else:
+                start, counts = 0, Counter()
+        added, end, partial = self._count_from(start)
+        counts += added
         with self._cache_lock:
-            self._counted_for, self._counts = signature, counts
-        return counts[kind]
+            self._counted_file, self._counted_to, self._counts = identity, end, counts
+        # A last line still being written counts if it already parses, as it
+        # does for a full read, but is not saved: it is read again whole.
+        return counts[kind] + (1 if partial == kind else 0)
+
+    def _count_from(self, offset: int) -> tuple[Counter[str], int, str | None]:
+        """Kinds in the complete lines from `offset`, where the last complete
+        line ends, and the kind of a final line with no newline yet."""
+        counts: Counter[str] = Counter()
+        end, partial = offset, None
+        for number, raw in self._lines(offset):
+            data = _parse_line(raw, number)
+            kind = data.get("kind") if data is not None else None
+            if not raw.endswith(b"\n"):
+                partial = kind if isinstance(kind, str) else None
+                break
+            end += len(raw)
+            if isinstance(kind, str):
+                counts[kind] += 1
+        return counts, end, partial
 
     def last(self, *kinds: str) -> Event | None:
         """Most recent event of any of `kinds`, or None.
@@ -202,11 +236,11 @@ def _parse_line(raw: bytes, number: int) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def _signature(path: Path) -> tuple | None:
-    """What changes whenever the file does: an append moves the size, a
-    replacement the inode. None when it cannot be read, so nothing is cached."""
+def _identity(path: Path) -> tuple[tuple, int] | None:
+    """Which file this is (device, inode: a replacement changes it) and its
+    size. None when it cannot be read."""
     try:
         info = os.stat(path)
     except OSError:
         return None
-    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+    return (info.st_dev, info.st_ino), info.st_size

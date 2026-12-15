@@ -202,6 +202,9 @@ will be listed here.
   other arguments (which can hold passwords; `-c` code is "inline code").
   Xcode's `python3`, which runs from Xcode rather than `/usr/bin`, was
   not counted as a general tool at all; now it is.
+- **B9: the box counts only new ledger lines.** After an append it reads
+  just what was added, instead of re-reading the whole ledger (0.5 s of CPU
+  at 100k lines). A replaced or shorter file is counted again from the start.
 - **E3: `selftest` no longer races the daemon.** While its block is loaded
   it holds a short lease, and the daemon skips its ticks until the lease
   ends, so a tick can no longer lift the block mid-test and report a false
