@@ -35,6 +35,9 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m pip install pyflakes
+      # Which SDK the build meets: some Apple APIs are spelled differently
+      # across SDKs (see the GOTCHA in DailyReport.swift).
+      - run: swift --version && xcrun --show-sdk-version
       # Runs everything except the containers. The "VM proof refuses on
       # hardware" check skips itself here: GitHub's macOS runners are VMs.
       - run: ./check-all.sh

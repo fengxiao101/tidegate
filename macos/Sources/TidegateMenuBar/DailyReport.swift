@@ -58,7 +58,14 @@ enum ReportNarrator {
         do {
             // Greedy: the same report gives the same paragraph, and the model
             // strays less from the facts than when it samples.
+            // GOTCHA: the macOS 27 SDK (Swift 6.4) renamed `sampling:` to
+            // `samplingMode:` and deprecates the old label; older SDKs, like
+            // CI's, only have `sampling:`. Warnings fail the build, so pick.
+            #if compiler(>=6.4)
             let options = GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 250)
+            #else
+            let options = GenerationOptions(sampling: .greedy, maximumResponseTokens: 250)
+            #endif
             let response = try await session.respond(to: report.narrationFacts(technical: technical),
                                                      options: options)
             let text = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
