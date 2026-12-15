@@ -43,6 +43,8 @@ KNOWN=/var/db/tidegate/known-apps.json
 [[ -x "$CTL" && -r "$STATUS" ]] || { echo "Tidegate is not set up here: run Set Up in the app first" >&2; exit 2; }
 
 : > "$LOG"
+LOG_START=$(( $(wc -l < /var/log/tidegate.log 2>/dev/null || echo 0) + 1 ))   # this run's lines only
+since_start() { tail -n +"$LOG_START" /var/log/tidegate.log 2>/dev/null; }
 FAILED=0
 say()  { printf '%s  %s\n' "$(date -u +%T)" "$*" | tee -a "$LOG"; }
 pass() { say "PASS  $*"; }
@@ -276,6 +278,31 @@ fi
     || pass "the same download from a launchd job is refused in Strict"
 "$CTL" gate strict off --commit >/dev/null
 wait_for gate.open true 10 >/dev/null && pass "open again with Strict off" || fail "open again with Strict off"
+
+say "== 10. a replaced anchor is noticed and restored (docs/09 E4)"
+# First the false alarm E4 could raise: pf printing our rules differently
+# from how we normalise them would read as "replaced" on every tick.
+since_start | grep -q "held rules other than" \
+    && fail "no false 'replaced' alarm before anything was changed (pf -sr vs -nv)" \
+    || pass "no false 'replaced' alarm before anything was changed (pf -sr vs -nv)"
+echo "pass out quick all" | pfctl -a tidegate -f - 2>/dev/null   # what a tamperer would load
+noticed=no
+for _ in $(seq 1 45); do since_start | grep -q "held rules other than" && { noticed=yes; break; }; sleep 1; done
+[[ $noticed == yes ]] && pass "the swapped anchor is recorded within a tick" || fail "the swapped anchor is recorded within a tick"
+pfctl -a tidegate -sr 2>/dev/null | grep -q "<tidegate_open>" \
+    && pass "and our rules are back" || fail "and our rules are back"
+
+say "== 11. selftest while the daemon runs (docs/09 E3)"
+# Three runs at whatever point of the daemon's 30 s cycle they land: before
+# the lease, a tick during the test lifted its block (false NOT ENFORCED).
+for run in 1 2 3; do
+    if "$CTL" selftest --client this-mac --policy /etc/tidegate/policy.json --commit >/dev/null 2>&1; then
+        pass "selftest $run proven with the daemon running"
+    else
+        fail "selftest $run proven with the daemon running"
+    fi
+    sleep $(( RANDOM % 20 ))
+done
 
 # Readable copies: the originals are root's, and these go back to the host.
 cp /var/log/tidegate-setup.log /var/log/tidegate.log "$(dirname "$LOG")/" 2>/dev/null \
