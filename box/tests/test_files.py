@@ -7,9 +7,11 @@
 
 import os
 import stat
+import threading
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 from tidegate import files
 
@@ -115,17 +117,54 @@ class AtomicWrite(unittest.TestCase):
 
     def test_a_symlink_at_the_temp_name_cannot_redirect_the_write(self):
         # O_EXCL|O_NOFOLLOW. Without them, a symlink planted at our temp name
-        # makes root write through it to wherever it points.
+        # makes root write through it to wherever it points. The random part
+        # of the name is pinned so the plant lands on it.
         with TemporaryDirectory() as directory:
             path = Path(directory) / "lock.json"
             elsewhere = Path(directory) / "elsewhere"
             elsewhere.write_text("untouched")
-            temp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+            temp = path.with_name(f".{path.name}.{os.getpid()}.fixed.tmp")
             temp.symlink_to(elsewhere)
-            with self.assertRaises(OSError):
+            with mock.patch.object(files.secrets, "token_hex", return_value="fixed"), \
+                    self.assertRaises(OSError):
                 files.write_atomic(path, "redirected")
             self.assertEqual(elsewhere.read_text(), "untouched")
             self.assertFalse(path.exists())
+
+    def test_a_temp_name_it_did_not_create_is_never_removed(self):
+        # The name was taken, so the file there is another writer's. Removing
+        # it in cleanup made that writer's rename fail and lose its state.
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "lock.json"
+            theirs = path.with_name(f".{path.name}.{os.getpid()}.fixed.tmp")
+            theirs.write_text("another thread's write in progress")
+            with mock.patch.object(files.secrets, "token_hex", return_value="fixed"), \
+                    self.assertRaises(FileExistsError):
+                files.write_atomic(path, "{}")
+            self.assertTrue(theirs.exists(), "removed another writer's temp file")
+
+    def test_threads_of_one_process_do_not_collide(self):
+        # The status page writes from its own threads while the scheduler
+        # ticks: same pid, so a pid-only temp name was shared, and one write
+        # failed on O_EXCL and removed the other's temp file.
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "lock.json"
+            failures = []
+
+            def write_many(number):
+                for _ in range(50):
+                    try:
+                        files.write_atomic(path, f'{{"writer": {number}}}')
+                    except OSError as exc:
+                        failures.append(exc)
+
+            threads = [threading.Thread(target=write_many, args=(n,)) for n in range(8)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            self.assertEqual(failures, [])
+            self.assertEqual([p.name for p in Path(directory).iterdir()], ["lock.json"])
 
 
 if __name__ == "__main__":

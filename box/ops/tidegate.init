@@ -35,19 +35,50 @@ dnsmasq_confdir() {
     echo "${dir:-/tmp/dnsmasq.$section.d}"
 }
 
+# The LAN address, so the status page isn't offered to the WAN side. Newer
+# OpenWrt may store it as a list or in CIDR form ("192.168.1.1/24"): keep the
+# first address, minus any prefix. Empty if unset; tidegate's --host auto
+# then decides, and logs it if that means every interface.
+lan_address() {
+    local address
+    address=$(uci -q get network.lan.ipaddr)
+    address=${address%% *}
+    echo "${address%%/*}"
+}
+
+# Opt-in, off unless /etc/config/tidegate says otherwise (README, "Devices
+# the policy does not list"). Prints the flags, or nothing. The LAN bridge
+# is UCI's network.lan.device; br-lan when unset, OpenWrt's default name.
+# Untested on hardware.
+unknown_device_flags() {
+    local device
+    [ "$(uci -q get tidegate.main.block_unknown_devices)" = 1 ] || return 0
+    device=$(uci -q get network.lan.device)
+    echo "--block-unknown-devices --lan-interface ${device:-br-lan}"
+}
+
 start_service() {
-    local confdir
+    local confdir lan
     # No dnsmasq configured: soft mode has nothing to feed, and the daemon's
     # reload attempt reports that loudly rather than this script guessing.
     confdir=$(dnsmasq_confdir) || confdir=/tmp/dnsmasq.d
+    lan=$(lan_address)
 
     procd_open_instance
     # -P: never import from the working directory (install.sh explains).
+    # ${lan:+...} adds --host only when there is an address to give.
+    # $(unknown_device_flags) unquoted on purpose: it is zero or three words.
     procd_set_param command "$PROG" -P -m tidegate --policy "$POLICY" \
         --dns-blocklist "$confdir/tidegate-blocklist.conf" \
-        run --serve
+        run --serve ${lan:+--host "$lan"} $(unknown_device_flags)
     procd_set_param env PYTHONPATH="$TIDEGATE_DIR"
-    procd_set_param respawn
+    # Restart 5 s after any exit, for ever. Bare `respawn` means 3600 5 5:
+    # five exits within an hour of starting and procd stops trying, which
+    # freezes the rules wherever they were and lets the next block never
+    # start. The last 0 lifts that limit (procd service/instance.c, checked
+    # 2026-12-15: it gives up only when retry > 0). An OOM loop then costs a
+    # restart every 5 s, not enforcement.
+    procd_set_param respawn 3600 5 0
     procd_set_param stdout 1
     procd_set_param stderr 1
     procd_close_instance

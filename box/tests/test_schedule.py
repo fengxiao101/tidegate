@@ -242,6 +242,39 @@ class ClientScoping(unittest.TestCase):
         self.assertEqual(blocked, frozenset({"phone", "laptop"}))
 
 
+class DevicesThePolicyDoesNotList(unittest.TestCase):
+    """unknown_devices_blocked: only a window for every client can reach a
+    device nobody named, and only an unlock for everyone lifts it."""
+
+    EVERYONE = {"name": "night", "mode": "block_all", "days": ["mon"],
+                "start": "09:00", "end": "12:00"}
+
+    def blocked(self, window, granted=frozenset(), moment=None):
+        policy = build_policy([window])
+        return schedule.unknown_devices_blocked(
+            policy, moment or at(MONDAY, 10), frozenset(granted))
+
+    def test_a_window_for_every_client_covers_them(self):
+        self.assertTrue(self.blocked(self.EVERYONE))
+
+    def test_outside_the_window_they_pass(self):
+        self.assertFalse(self.blocked(self.EVERYONE, moment=at(MONDAY, 13)))
+
+    def test_a_window_naming_clients_does_not(self):
+        # It names who it is for, and a stranger is not on the list.
+        self.assertFalse(self.blocked({**self.EVERYONE, "clients": ["phone"]}))
+
+    def test_a_soft_window_does_not(self):
+        self.assertFalse(self.blocked({**self.EVERYONE, "mode": "soft"}))
+
+    def test_an_unlock_for_some_clients_does_not_lift_it(self):
+        # The stranger may be the phone under a new random MAC.
+        self.assertTrue(self.blocked(self.EVERYONE, granted={"phone"}))
+
+    def test_an_unlock_for_everyone_does(self):
+        self.assertFalse(self.blocked(self.EVERYONE, granted={"phone", "laptop"}))
+
+
 class Countdown(unittest.TestCase):
     def setUp(self):
         self.policy = build_policy(

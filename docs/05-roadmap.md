@@ -23,52 +23,63 @@ Everything that can be checked without root or a router is checked by
    new router to a working install. Its first run on hardware is the next real
    evidence for the strongest layer.
 
+## Product direction
+
+**Changed 2026-12-14: Tidegate is an on-demand internet gate for security.**
+On means the Mac's internet is closed until something you are doing needs
+it, then closed again; off means normal internet. Incoming connections stay
+blocked while it is on. The design, the threat model (including what it
+does *not* protect against) and the phases are in
+[`08-on-demand-gate.md`](08-on-demand-gate.md). It is the first thing to read.
+
+The menu bar app is the product surface: one On/Off switch, one-password
+setup, no terminal. [`07-menu-bar-app.md`](07-menu-bar-app.md) still holds for
+the app/service boundary and verified status.
+
+**The self-control features stay in the engine and are hidden from the app.**
+That covers schedules, locked sessions, the unlock wait, emergencies, the
+ledger and the box. They remain tested and usable from the command line.
+Nothing below that concerns them is abandoned; it is lower priority.
+
 ## Who this is for
 
-Someone who wants to stop *themselves* reaching the internet at chosen times,
-in a way that survives a moment of weakness. Most people who want that have a
-Mac and a phone; fewer have a spare router or Raspberry Pi. So the Mac layer is
-the front door for most users, even though the box is the stronger layer.
+Someone who wants their Mac exposed to the internet only while they are
+using it, without changing how they use it. The self-control use (a block
+that survives a moment of weakness) remains available to people who set it
+up through the policy file or the box.
 
-## Where each layer stands (2026-12-11)
+## Where each layer stands (2026-12-14)
 
 | Layer | Strength | State |
 |---|---|---|
 | 0 — box (Linux, nftables) | Strongest: off-device | **Proven in containers** on OpenWrt 25.12 (procd) and Debian (systemd): packets stop, unlocks and window ends lift the block, installs and uninstalls are gated, a damaged policy plus a reboot still blocks — here and on every push, on GitHub's ARM runner. Never run on router hardware. Detail: [box/README](../box/README.md#what-is-proven-and-what-is-assumed). |
-| 1 — Mac (pf) | Strong: root packet filter | Tests pass, here and on GitHub's macOS runner; generated rules accepted by the real `pfctl`; the daemon has switched modes on schedule in a dry run. **Never installed, never run as root.** Detail: [macos/README](../macos/README.md#what-is-proven-and-what-is-assumed). |
+| 1 — Mac engine (pf) | Strong: root packet filter | **First run as root on 2026-12-14, in a macOS 27.2 VM.** `selftest` PROVEN on the first attempt: new connections from its own sockets and from `curl` were blocked, an open connection was cut, and all of it was restored afterwards. The run found the localhost bug (fixed, not yet re-run in the VM). The CLI `vm-proof.sh` (reboots, tampering, unlocks) has still not run. Detail: [macos/README](../macos/README.md#what-is-proven-and-what-is-assumed). |
+| Mac menu bar app | Normal user interface | **In the VM on 2026-12-14:** Set Up installed and proved itself with one password; the real Pause and Resume clicks confirmed in about 2 s; the public internet was blocked by address and by name; the local network and the Mac's address were kept; a 60 s timed pause ended 1 s after its deadline. Localhost failed (pf bug, fixed). Uninstall and the fixed build are not yet re-run there. |
 | 2 — iPhone | Weakest: user-revocable | Not started: needs a paid Apple Developer membership and a gated entitlement, deliberately deferred. |
 
 ## Priorities, and why in this order
 
-Re-planned at checkpoint 9 (2026-12-11, morning). The third adversarial
-review's findings are done: fixed with a test and a mutation, or accepted in
-writing (D23, D24). Nothing left on this list can be finished without hardware or
-without root — which is the honest state of the project: the code is ahead
-of the evidence. In order:
+Every unfixed gap is listed in [`09-open-gaps.md`](09-open-gaps.md); the
+items below are the order to work through it.
 
-1. **The Mac VM proof** (help wanted above; `ops/vm-proof.sh`). Until it runs, the Mac
-   layer has never been installed or run as root. Its log also answers three
-   open questions: whether open connections survive a block (step 13),
-   whether a plain reboot looks like tampering (step 14), and whether pf
-   prints our rules back as it parses them.
-2. **The box on real hardware** (a router; `docs/06`). Containers
-   prove the logic and both init systems, not a real switch, a real Wi-Fi
-   driver, or a firmware upgrade keeping the policy.
-3. **Catch a replaced anchor, not just a flushed one** (Mac, admin only).
-   An exact comparison of live and generated rules is possible if the VM's
-   measurement says the two print alike. Waits on 1.
-4. **Selftest racing the daemon's tick.** A tick mid-test lifts the test's
-   block and gives a false NOT ENFORCED; the VM script starts it just after a
-   tick. A lasting fix puts the test's rules where the daemon does not
-   reload them (a nested anchor), which needs root to verify. Waits on 1.
-5. **Small parity gaps, recorded rather than chased:** duplicate JSON keys
-   (the box takes the last, the Mac the first), a UTF-8 BOM (the Mac accepts
-   it), whitespace in addresses (the box strips it), netmask notation and
-   leading zeros. None changes what is enforced for a policy both accept;
-   the fuzzer would catch a new one that did.
-6. The iPhone layer, deliberately last.
+Re-planned on 2026-12-14 for the gate. The bar is that users notice no
+difference ([`08-on-demand-gate.md`](08-on-demand-gate.md) §5 checks every
+activity). The build steps are in §10. In order:
 
-What I would *not* do next: another round of hardening the parsers. Three
+1. **Built on 2026-12-14, tested, never run as root:** the decision engine,
+   presence sensing, the pf gate, authenticated XPC control with On/Off in
+   the menu, and level 3 (`08` §10). No per-app gate: decided against.
+2. **The VM run** (`08` §11): `sudo ops/vm-app-proof.sh`, plus the
+   measurements listed there. It settles G1, G2, G10, G11 and E1 in
+   `09-open-gaps.md`.
+7. **The CLI VM proof** (`ops/vm-proof.sh`): reboots, tampering and unlocks
+   for the engine's self-control features.
+8. **The box on real hardware** (`docs/06`).
+9. Selftest racing the daemon's tick, a replaced anchor, the small parity
+   gaps, and the iPhone layer, as before.
+
+What I would *not* do next: another round of hardening the parsers, router
+pairing, or iPhone work. Three
 adversarial reviews and a 583-case fuzzer have moved the findings from
 "enforces nothing" to "a hand-edited file is accepted a little differently
 on each layer". The next real risk is on hardware nobody has run this on.
@@ -92,6 +103,37 @@ on each layer". The next real risk is on hardware nobody has run this on.
 
 Each one: what was chosen, why, and what was turned down. Newest first. A
 decision that turns out wrong gets a line saying so, not a silent edit.
+
+**D28 — 2026-12-14. Tidegate's purpose is an on-demand gate, for security.**
+D27 read the owner's request as "a switch that pauses the internet". The
+owner corrected it: on must mean the internet is *closed until needed* and
+opens invisibly when something they are doing needs it. The point is to keep
+the Mac unreachable, and background software silent, most of the time. That
+makes it a security tool, which changes three things:
+- "off" becomes a weakening that a user-level process must not be able to
+  forge;
+- incoming connections are blocked while on;
+- the local network is trusted only on networks the owner marks.
+
+Kept: every self-control feature, in the engine and tested, hidden from the
+app. Turned down:
+- an idle timer that cuts everything, which breaks calls and downloads;
+- `block return`, which makes clicks fail visibly where a dropped packet is
+  retried in about 1 s;
+- Network Extension alone, which cannot revoke allowed flows and does not
+  reliably see inbound traffic, so pf stays underneath.
+
+Design: [`08-on-demand-gate.md`](08-on-demand-gate.md).
+
+**D27 — 2026-12-14. The menu bar app is the product, and commitment is
+optional.** The earlier plan treated a menu bar app as cosmetic and assumed a
+terminal-comfortable user. That is the wrong end state. The normal experience
+is now a Caffeine-like quick pause: one click on, one click off, with the Mac
+otherwise left alone. Locked sessions keep the existing wait-and-confirm
+behavior, but only when deliberately selected. The root service remains
+separate so closing the app cannot end a locked session. Turned down: a single
+toggle that sometimes refuses to turn off without first telling the user why;
+it looks simple but makes the default behavior unpredictable.
 
 **D26 — 2026-12-11. Cleanup from four reviews: what was deliberately left.**
 Four fresh reviews (box code, Mac code, scripts, docs) found about fifty

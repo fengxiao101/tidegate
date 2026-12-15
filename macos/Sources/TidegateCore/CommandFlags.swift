@@ -133,8 +133,9 @@ public enum CommandFlags {
         "--clients": ["unlock"],
         "--count": ["log"],
         "--interval": ["run"],
+        "--quick-pause": ["run", "watchdog"],
         "--dry-run": ["run", "watchdog"],
-        "--commit": ["apply", "run", "selftest", "unlock", "watchdog", "record-forced"],
+        "--commit": ["apply", "run", "selftest", "unlock", "watchdog", "record-forced", "gate", "pin-app", "pause"],
     ]
 
     /// Why this command should refuse these flags, or nil if it uses them all.

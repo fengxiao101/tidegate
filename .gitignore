@@ -12,3 +12,6 @@ __pycache__/
 
 # Notes for one person's own setup, kept out of the repository.
 *.local.md
+
+# Output of a VM proof run; the result is recorded in docs, not the log.
+macos/ops/*.log

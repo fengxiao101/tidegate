@@ -10,7 +10,8 @@
 #
 #   CAN   the policy parses; the generated ruleset is valid nftables syntax;
 #         the rules nft actually has loaded match what we meant to load; the
-#         configured devices are visible on this network; the ledger and the
+#         configured devices are visible on this network, and which others
+#         are there unblocked; flow offloading is off; the ledger and the
 #         lock store agree; the scheduler has run recently; the files we obey
 #         can only be changed by root.
 #
@@ -29,7 +30,7 @@ from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
 
-from . import audit, files, heartbeat, proc, ruleset, schedule
+from . import audit, files, heartbeat, lan, proc, ruleset, schedule
 from .errors import TidegateError
 from .lock import Instant, Lock
 from .nft import Nft
@@ -113,7 +114,11 @@ def check_rules_loaded(
             "Run `apply --commit`, and check the service is enabled.",
         )
 
-    wanted = _mac_and_ip_values(ruleset.build(policy, expected_blocked))
+    # `run --block-unknown-devices` adds accepts for clients an unlock freed.
+    # doctor cannot see run's flags; the rule's comment says it is on.
+    unknown_on = ruleset.unknown_devices_interface(live)
+    wanted = _mac_and_ip_values(
+        ruleset.build(policy, expected_blocked, unknown_devices_on=unknown_on))
     actual = _mac_and_ip_values(live)
     missing = wanted - actual
     if missing:
@@ -166,10 +171,81 @@ def check_clients_visible(policy: Policy) -> Check:
             Outcome.WARN,
             "not currently on this network: " + ", ".join(missing),
             "Fine if the device is away. If it is connected, its MAC has "
-            "probably changed — give it a static DHCP lease and add `ip` "
-            "alongside `mac` in the policy.",
+            "probably changed: put the new one in the policy, and turn off "
+            "Private Wi-Fi Address for this network on the device. A static "
+            "DHCP lease does not help — it is keyed on the old MAC.",
         )
     return Check(name, Outcome.PASS, "every configured device is reachable")
+
+
+def _is_random_mac(mac: str) -> bool:
+    """The "locally administered" bit (0x02 of the first byte): set by a
+    device that made its MAC up, as phones do for Private Wi-Fi Address."""
+    return int(mac[:2], 16) & 0x02 != 0
+
+
+def check_unlisted_devices(
+    policy: Policy, *, run_ip: lan.RunIp = lan.run_ip
+) -> Check:
+    """Devices on the LAN that the policy does not name.
+
+    BYPASS: our chain's policy is accept, so these are never blocked — and a
+    named phone that picks a new random MAC becomes one of them — unless
+    `run --block-unknown-devices` is on, and then only during windows for
+    every client (ruleset.py). doctor cannot see run's flags, so it warns
+    either way.
+    """
+    name = "devices not in the policy are not blocked"
+    neighbours = run_ip(["neigh", "show"])
+    if neighbours is None:
+        return Check(name, Outcome.SKIP, "needs the `ip` command (Linux)")
+    # The interface the default route leaves by faces upstream; the modem
+    # there is not a client, and warning about it forever would be noise.
+    upstream = lan.upstream_devices(run_ip)
+    named = {s.value for c in policy.clients.values() for s in c.selectors if s.kind == "mac"}
+    strangers = sorted({
+        neighbour.mac for neighbour in lan.parse_neighbours(neighbours)
+        if neighbour.device not in upstream and neighbour.mac not in named
+    })
+    if not strangers:
+        return Check(name, Outcome.PASS,
+                     "every device seen here is in the policy; a new one, or a "
+                     "new random MAC, would still pass")
+    listed = ", ".join(f"{mac} (random)" if _is_random_mac(mac) else mac for mac in strangers)
+    return Check(
+        name, Outcome.WARN,
+        f"never blocked, because the policy does not name them: {listed}",
+        "Add any that should be blocked. One marked (random) may be a listed "
+        "device with a new Private Wi-Fi Address; turn that off for this network. "
+        "`run --block-unknown-devices` blocks them during windows for every "
+        "client (box/README.md).",
+    )
+
+
+def check_flow_offloading(nft: Nft) -> Check:
+    """Is OpenWrt's flow offloading on?
+
+    GOTCHA: a "flowtable" is a kernel fast path. Once a connection is
+    established the router moves it there, and its packets skip the forward
+    hook — our drop included. So a block stops new connections only; ones
+    already open (a video call, a stream) keep working until they close.
+    """
+    name = "flow offloading is off"
+    live = _router_ruleset(nft, name)
+    if isinstance(live, Check):
+        return live
+    if "flowtable" not in live:
+        return Check(name, Outcome.PASS, "no flowtable loaded")
+    return Check(
+        name, Outcome.WARN,
+        "a flowtable is loaded: connections open when a block starts skip "
+        "our rules and keep working until they close",
+        "Turn off software and hardware flow offloading: set flow_offloading "
+        "and flow_offloading_hw to 0 in /etc/config/firewall (LuCI: Network > "
+        "Firewall > Routing/NAT Offloading), then restart the firewall. "
+        "Short of that, install `conntrack`: `run` then ends a client's open "
+        "connections when its block starts.",
+    )
 
 
 def check_every_client_fully_matched(policy: Policy) -> Check:
@@ -272,6 +348,17 @@ def check_not_force_cleared(log: audit.AuditLog) -> Check:
     return Check(name, Outcome.PASS, "none on record")
 
 
+def _router_ruleset(nft: Nft, name: str) -> str | Check:
+    """Every table loaded, the router's as well as ours, or the SKIP that
+    check `name` reports when it can't be read."""
+    if not nft.is_available():
+        return Check(name, Outcome.SKIP, "nft not available to read the ruleset")
+    live = nft.full_ruleset()
+    if live is None:
+        return Check(name, Outcome.SKIP, "cannot read the live ruleset (needs root)")
+    return live
+
+
 def check_dns_interception(policy: Policy, nft: Nft) -> Check:
     """Are clients actually forced to use our resolver?
 
@@ -292,12 +379,9 @@ def check_dns_interception(policy: Policy, nft: Nft) -> Check:
     uses_soft = any(window.mode is Mode.SOFT for window in policy.windows)
     if not uses_soft and not policy.blocked_domains:
         return Check(name, Outcome.SKIP, "this policy never uses soft mode")
-    if not nft.is_available():
-        return Check(name, Outcome.SKIP, "nft not available to read the ruleset")
-
-    live = nft.full_ruleset()
-    if live is None:
-        return Check(name, Outcome.SKIP, "cannot read the live ruleset (needs root)")
+    live = _router_ruleset(nft, name)
+    if isinstance(live, Check):
+        return live
 
     # Deliberately loose matching: a router may write `redirect to :53`,
     # `dnat to`, or a port-anchored variant, and insisting on one spelling
@@ -564,12 +648,14 @@ def run_all(
         check_ruleset_syntax(policy, nft),
         check_rules_loaded(policy, nft, expected),
         check_clients_visible(policy),
+        check_unlisted_devices(policy),
         check_every_client_fully_matched(policy),
         check_ledger_agrees(lock, log),
         check_not_force_cleared(log),
         check_no_tampering(log),
         check_ledger_survives_reboot(log.path),
         check_dns_interception(policy, nft),
+        check_flow_offloading(nft),
         check_clock_synchronised(),
         check_scheduler_recent(heartbeat_path, instant.wall),
         check_file_trust(

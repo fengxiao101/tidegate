@@ -154,6 +154,72 @@ class TableReplacement(unittest.TestCase):
         )
 
 
+class UnknownDevices(unittest.TestCase):
+    """`run --block-unknown-devices`: during a window for every client, drop
+    what LAN devices the policy does not list send out. The danger is
+    cutting off the whole household, so most of these pin what must still
+    pass."""
+
+    LAN = "br-lan"
+    DROP = 'iifname "br-lan" oifname != "br-lan" ct direction original drop'
+
+    def build(self, blocked, lan=LAN):
+        return ruleset.build(POLICY, frozenset(blocked), unknown_devices_on=lan)
+
+    def drop_line(self, text):
+        return next(line for line in text.splitlines() if "iifname" in line)
+
+    def test_off_by_default(self):
+        text = ruleset.build(POLICY, frozenset({"phone", "laptop"}))
+        self.assertNotIn("iifname", text)
+
+    def test_drops_lan_sources_the_policy_does_not_list(self):
+        self.assertIn(self.DROP, self.build({"phone", "laptop"}))
+
+    def test_chain_policy_stays_accept(self):
+        # Only the LAN interface's own traffic is caught. A chain-wide drop
+        # would also stop replies from the internet to every device.
+        self.assertIn("policy accept;", self.build({"phone", "laptop"}))
+
+    def test_only_traffic_arriving_on_the_lan_leaving_elsewhere(self):
+        # iifname: the upstream router's packets arrive on WAN, so they pass.
+        # oifname !=: LAN-to-LAN traffic (a printer) is not ours to stop.
+        line = self.drop_line(self.build({"phone", "laptop"}))
+        self.assertIn('iifname "br-lan"', line)
+        self.assertIn('oifname != "br-lan"', line)
+
+    def test_only_connections_started_from_the_lan(self):
+        # Replies are never dropped, so naming the WAN by mistake can't stop
+        # the internet answering anyone; it would only stop new inbound ones.
+        self.assertIn("ct direction original", self.drop_line(self.build({"phone", "laptop"})))
+
+    def test_comes_after_exemptions_and_the_named_drops(self):
+        text = self.build({"phone", "laptop"})
+        self.assertLess(text.index("192.168.8.0/24"), text.index(self.DROP))
+        self.assertLess(text.index("aa:bb:cc:dd:ee:ff } drop"), text.index(self.DROP))
+
+    def test_a_listed_client_not_blocked_is_accepted_before_it(self):
+        # The phone has an unlock; only the laptop is blocked. The phone must
+        # not fall through to the unknown-device drop.
+        text = self.build({"laptop"})
+        self.assertIn("ether saddr { aa:bb:cc:dd:ee:ff } accept", text)
+        self.assertIn("ip saddr { 10.0.0.5 } accept", text)
+        self.assertLess(text.index("aa:bb:cc:dd:ee:ff } accept"), text.index(self.DROP))
+
+    def test_a_blocked_client_is_never_accepted(self):
+        text = self.build({"phone", "laptop"})
+        accepted = [line for line in text.splitlines() if "saddr" in line and "accept" in line]
+        self.assertEqual(accepted, [])
+
+    def test_an_unsafe_interface_name_is_refused(self):
+        with self.assertRaises(EnforcementError):
+            self.build({"phone"}, lan='br-lan" drop; flush ruleset; "')
+
+    def test_the_panic_ruleset_includes_it_when_asked(self):
+        self.assertIn(self.DROP, ruleset.build_panic(POLICY, unknown_devices_on=self.LAN))
+        self.assertNotIn("iifname", ruleset.build_panic(POLICY))
+
+
 class Panic(unittest.TestCase):
     def test_panic_blocks_every_known_client(self):
         text = ruleset.build_panic(POLICY)

@@ -6,8 +6,10 @@
 
 import inspect
 import logging
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -127,6 +129,23 @@ class RulesLoaded(unittest.TestCase):
         live = "table inet tidegate { ether saddr { 11:22:33:44:55:66, aa:bb:cc:dd:ee:ff } drop }"
         check = doctor.check_rules_loaded(POLICY, FakeNft(live=live), frozenset({"laptop"}))
         self.assertIs(check.outcome, Outcome.WARN)
+
+
+class RulesLoadedWithUnknownDevices(unittest.TestCase):
+    """`run --block-unknown-devices` accepts listed clients an unlock has
+    freed. doctor cannot see run's flags, so it reads the rule's comment
+    rather than calling those addresses stale."""
+
+    def test_a_freed_client_accepted_ahead_of_the_drop_is_expected(self):
+        live = (
+            "table inet tidegate { chain forward {\n"
+            "  ether saddr { 11:22:33:44:55:66 } drop\n"
+            "  ether saddr { aa:bb:cc:dd:ee:ff } accept\n"
+            '  iifname "br-lan" oifname != "br-lan" ct direction original drop '
+            'comment "tidegate: devices the policy does not list"\n} }'
+        )
+        check = doctor.check_rules_loaded(POLICY, FakeNft(live=live), frozenset({"laptop"}))
+        self.assertIs(check.outcome, Outcome.PASS, check.detail)
 
 
 class LedgerAgreement(unittest.TestCase):
@@ -601,6 +620,93 @@ class EveryClientFullyMatched(unittest.TestCase):
 
     def test_it_is_wired_into_the_report(self):
         self.assertIn("check_every_client_fully_matched(policy)", inspect.getsource(doctor.run_all))
+
+
+class AMovedDeviceIsGivenAdviceThatWorks(unittest.TestCase):
+    """The remedy used to be 'static DHCP lease plus ip'. A static lease is
+    keyed on the MAC, so a device with a new MAC gets a pool address and
+    matches neither selector: the advice could not fix what it diagnosed."""
+
+    def test_the_remedy_does_not_promise_a_static_lease_catches_it(self):
+        nobody_here = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        with mock.patch.object(doctor.proc, "exists", return_value=True), \
+             mock.patch.object(doctor.proc, "run", return_value=nobody_here):
+            check = doctor.check_clients_visible(POLICY)
+        self.assertIs(check.outcome, Outcome.WARN)
+        self.assertNotIn("give it a static DHCP lease", check.remedy)
+        self.assertIn("Private Wi-Fi Address", check.remedy)
+
+
+class DevicesNotInThePolicyPass(unittest.TestCase):
+    """The forward chain accepts anything it does not name, so a stranger --
+    or a phone that picked a new random MAC -- is never blocked."""
+
+    NEIGHBOURS = (
+        "192.168.8.20 dev br-lan lladdr aa:bb:cc:dd:ee:ff REACHABLE\n"
+        "192.168.8.31 dev br-lan lladdr 3a:11:22:33:44:55 STALE\n"
+        "192.168.8.40 dev br-lan lladdr 00:1b:63:00:00:01 REACHABLE\n"
+        "192.168.8.99 dev br-lan  FAILED\n"
+        "192.168.1.254 dev eth0 lladdr 00:90:4c:00:00:fe REACHABLE\n"
+    )
+    ROUTE = "default via 192.168.1.254 dev eth0 proto dhcp src 192.168.1.10\n"
+
+    def ip(self, neighbours):
+        answers = {("neigh", "show"): neighbours, ("route", "show", "default"): self.ROUTE}
+        return lambda args: answers[tuple(args)]
+
+    def test_strangers_on_the_lan_are_named(self):
+        check = doctor.check_unlisted_devices(POLICY, run_ip=self.ip(self.NEIGHBOURS))
+        self.assertIs(check.outcome, Outcome.WARN)
+        self.assertIn("00:1b:63:00:00:01", check.detail)
+        self.assertIn("3a:11:22:33:44:55 (random)", check.detail)
+        self.assertIn("never blocked", check.detail)
+
+    def test_the_upstream_router_is_not_a_stranger(self):
+        check = doctor.check_unlisted_devices(POLICY, run_ip=self.ip(self.NEIGHBOURS))
+        self.assertNotIn("00:90:4c:00:00:fe", check.detail)
+
+    def test_only_listed_devices_pass_but_still_say_what_would_not(self):
+        only_ours = "192.168.8.20 dev br-lan lladdr aa:bb:cc:dd:ee:ff REACHABLE\n"
+        check = doctor.check_unlisted_devices(POLICY, run_ip=self.ip(only_ours))
+        self.assertIs(check.outcome, Outcome.PASS)
+        self.assertIn("new", check.detail)
+
+    def test_no_ip_command_is_a_skip(self):
+        check = doctor.check_unlisted_devices(POLICY, run_ip=lambda args: None)
+        self.assertIs(check.outcome, Outcome.SKIP)
+
+    def test_it_is_wired_into_the_report(self):
+        self.assertIn("check_unlisted_devices(policy)", inspect.getsource(doctor.run_all))
+
+
+class FlowOffloadingSkipsTheForwardHook(unittest.TestCase):
+    """With OpenWrt's flow offloading on, an established connection is moved
+    to a flowtable and its packets skip the forward hook -- ours included --
+    so a block only stops connections opened after it starts."""
+
+    def nft(self, ruleset):
+        nft = FakeNft()
+        nft.router_ruleset = ruleset
+        return nft
+
+    def test_a_flowtable_in_the_ruleset_warns(self):
+        live = ("table inet fw4 {\n\tflowtable ft {\n\t\thook ingress priority filter\n"
+                "\t\tdevices = { eth0, br-lan }\n\t}\n}\n")
+        check = doctor.check_flow_offloading(self.nft(live))
+        self.assertIs(check.outcome, Outcome.WARN)
+        self.assertIn("flow_offloading", check.remedy)
+
+    def test_no_flowtable_passes(self):
+        check = doctor.check_flow_offloading(self.nft("table inet fw4 {\n}\n"))
+        self.assertIs(check.outcome, Outcome.PASS)
+
+    def test_an_unreadable_ruleset_is_a_skip_not_a_pass(self):
+        self.assertIs(doctor.check_flow_offloading(self.nft(None)).outcome, Outcome.SKIP)
+        self.assertIs(doctor.check_flow_offloading(FakeNft(available=False)).outcome,
+                      Outcome.SKIP)
+
+    def test_it_is_wired_into_the_report(self):
+        self.assertIn("check_flow_offloading(nft)", inspect.getsource(doctor.run_all))
 
 
 if __name__ == "__main__":

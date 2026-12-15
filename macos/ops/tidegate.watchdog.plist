@@ -24,6 +24,8 @@
         <string>__POLICY__</string>
         <string>--client</string>
         <string>__CLIENT__</string>
+        <string>--quick-pause</string>
+        <string>__QUICK_PAUSE__</string>
     </array>
     <key>RunAtLoad</key>
     <true/>

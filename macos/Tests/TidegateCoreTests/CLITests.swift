@@ -45,15 +45,27 @@ final class CLITests: XCTestCase {
         let exited = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in exited.signal() }
         try process.run()
+        // Read while it runs: a pipe holds only a few KB, and a child whose
+        // output does not fit blocks at exit until someone reads it.
+        let stdout = Self.drain(out), stderr = Self.drain(err)
         if exited.wait(timeout: .now() + Self.deadline) == .timedOut {
             process.terminate()
             process.waitUntilExit()
             XCTFail("tidegatectl \(arguments.joined(separator: " ")) did not exit; stopped it")
         }
-        let stdout = out.fileHandleForReading.readDataToEndOfFile()
-        let stderr = err.fileHandleForReading.readDataToEndOfFile()
-        return (process.terminationStatus, String(decoding: stdout, as: UTF8.self),
-                String(decoding: stderr, as: UTF8.self))
+        return (process.terminationStatus, String(decoding: stdout(), as: UTF8.self),
+                String(decoding: stderr(), as: UTF8.self))
+    }
+
+    /// Reads a pipe to its end on another thread; the result waits for it.
+    private static func drain(_ pipe: Pipe) -> () -> Data {
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var data = Data()
+        DispatchQueue.global().async {
+            data = pipe.fileHandleForReading.readDataToEndOfFile()
+            done.signal()
+        }
+        return { done.wait(); return data }
     }
 
     /// The flags a test setup passes: its own lock state and ledger, so a

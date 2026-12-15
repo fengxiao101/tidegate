@@ -18,6 +18,14 @@
 #   expiry        Miss the confirm window and the request dies. Starting over
 #                 costs the full delay again — that's the price.
 #
+# The wait only counts while there is a block to lift. A request is refused
+# when nothing in its scope is blocked, and a pending one is dropped once that
+# becomes true. Otherwise the wait could be served in advance: request at
+# 21:44, confirm at 22:03, and a 22:00 block is lifted for half an hour having
+# cost no waiting while anything was blocked. Dropping rather than pausing
+# keeps the rule to one sentence: a pending request exists only during a
+# block, so all of its wait was spent in one. (Lock.restricted_at.)
+#
 # Emergencies skip the delay but are counted and finite, so the escape hatch
 # can't quietly become the normal path.
 #
@@ -51,6 +59,7 @@ import logging
 import os
 import subprocess
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import Enum
@@ -185,7 +194,9 @@ class LockState:
     #: Lifetime count, never reset by this code. If it reset on a schedule the
     #: allowance would stop being a real limit.
     emergencies_used: int = 0
-    #: Wall time of the last operation, for diagnostics only.
+    #: Wall time of the last operation, for diagnostics only. Never decides
+    #: anything, so a change to it alone is not worth a write (see
+    #: LockStore.transaction): it is current as of the last real transition.
     last_seen_at: datetime | None = None
 
 
@@ -398,6 +409,33 @@ def _grant_from(
     )
 
 
+def covers_a_block(scope: frozenset[str] | None, restricted: frozenset[str]) -> bool:
+    """Whether an unlock of `scope` would lift anything, given the clients
+    the schedule `restricted` (blocked or soft-blocked) right now.
+
+    BYPASS: anything in the scope is enough. A request for every client
+    made during a short block on one device survives into a long block on
+    another that starts before the first ends. Asking more (all of the scope
+    blocked) would refuse the ordinary case of one device being free.
+    """
+    if scope is None:
+        return bool(restricted)
+    return bool(scope & restricted)
+
+
+def drop_request_outside_block(
+    state: LockState, restricted: frozenset[str]
+) -> LockState:
+    """`state` without its pending request if that would lift nothing now.
+    Not recorded in the ledger, like a request that lapses: neither spends
+    or grants anything."""
+    pending = state.pending
+    if pending is None or covers_a_block(pending.scope, restricted):
+        return state
+    logger.info("nothing the pending unlock would lift is blocked now — dropped")
+    return replace(state, pending=None)
+
+
 def emergencies_left(settings: LockSettings, state: LockState) -> int:
     return max(0, settings.emergency_allowance - state.emergencies_used)
 
@@ -495,6 +533,10 @@ def _decode(data: dict) -> LockState:
     )
 
 
+def _without_last_seen(state: LockState) -> LockState:
+    return replace(state, last_seen_at=None)
+
+
 class LockStore:
     """JSON file holding lock state.
 
@@ -576,8 +618,11 @@ class LockStore:
             yield current, written.append
             # Only when something actually moved: the scheduler runs this every
             # tick, and an unconditional save would rewrite a root-owned file
-            # every few seconds for nothing.
-            if written and written[-1] != current:
+            # every few seconds for nothing. last_seen_at is left out of the
+            # comparison because tick stamps it every time; counting it
+            # rewrote the file every tick anyway. Reboot detection reads the
+            # boot ids inside pending and grant, which are compared.
+            if written and _without_last_seen(written[-1]) != _without_last_seen(current):
                 self.save(written[-1])
         finally:
             os.close(handle)
@@ -596,12 +641,19 @@ class Lock:
         settings: LockSettings,
         store: LockStore,
         log: audit.AuditLog | None = None,
+        *,
+        restricted_at: Callable[[datetime], frozenset[str]] | None = None,
     ) -> None:
         self.settings = settings
         self.store = store
         #: Optional so the lock works without a ledger. Without one, resetting
         #: the emergency count by deleting the store becomes undetectable.
         self.log = log
+        #: Clients the schedule blocks or soft-blocks at a wall time
+        #: (schedule.restricted_now), so a wait counts only during a block
+        #: (see the header). None only where there is no schedule, as in the
+        #: lock's own tests: then every wait counts, the old behaviour.
+        self.restricted_at = restricted_at
 
     def _floored(self, state: LockState) -> LockState:
         """`state` with the lifetime emergency count raised to what the ledger
@@ -635,22 +687,37 @@ class Lock:
         )
         return replace(state, emergencies_used=recorded)
 
+    def _restricted(self, instant: Instant) -> frozenset[str] | None:
+        if self.restricted_at is None:
+            return None
+        return self.restricted_at(instant.wall)
+
+    def _current(self, state: LockState, instant: Instant) -> LockState:
+        """`state` floored by the ledger and without a request that no longer
+        covers a block. The one place both happen, so no read or transition
+        can see a count that was reset or a wait that is not being served."""
+        state = self._floored(state)
+        restricted = self._restricted(instant)
+        if restricted is None:
+            return state
+        return drop_request_outside_block(state, restricted)
+
     @contextlib.contextmanager
-    def _transaction(self):
-        """The store's transaction, with the ledger's floor already applied to
-        the state it hands you. One place does that, so no transition can be
-        judged against a count that was reset."""
+    def _transaction(self, instant: Instant):
+        """The store's transaction, handing you the state as _current sees
+        it."""
         with self.store.transaction() as (state, put):
-            yield self._floored(state), put
+            yield self._current(state, instant), put
 
     def state(self, instant: Instant | None = None) -> LockState:
         """Current state, reconciled when an instant is supplied."""
-        state = self._floored(self.store.load())
-        return state if instant is None else reconcile(state, instant)
+        if instant is None:
+            return self._floored(self.store.load())
+        return reconcile(self._current(self.store.load(), instant), instant)
 
     def tick(self, instant: Instant) -> LockState:
         """Reconcile and persist. Called once per scheduler tick."""
-        with self._transaction() as (state, put):
+        with self._transaction(instant) as (state, put):
             after = replace(reconcile(state, instant), last_seen_at=instant.wall)
             put(after)
         return after
@@ -658,14 +725,20 @@ class Lock:
     def request(
         self, instant: Instant, *, scope: frozenset[str] | None = None
     ) -> LockState:
-        with self._transaction() as (state, put):
+        with self._transaction(instant) as (state, put):
+            restricted = self._restricted(instant)
+            if restricted is not None and not covers_a_block(scope, restricted):
+                raise LockError(
+                    "nothing this unlock would lift is blocked right now, so "
+                    "there is no wait to serve — ask once a block has started"
+                )
             after = begin_request(state, self.settings, instant, scope=scope)
             put(after)
         self._record(audit.UNLOCK_REQUESTED, instant, scope=scope)
         return after
 
     def confirm(self, instant: Instant) -> LockState:
-        with self._transaction() as (state, put):
+        with self._transaction(instant) as (state, put):
             after = confirm_request(state, self.settings, instant)
             put(after)
         self._record(
@@ -677,7 +750,7 @@ class Lock:
         return after
 
     def cancel(self, instant: Instant) -> LockState:
-        with self._transaction() as (state, put):
+        with self._transaction(instant) as (state, put):
             after = cancel_request(state, instant)
             put(after)
         self._record(audit.UNLOCK_CANCELLED, instant)
@@ -686,7 +759,7 @@ class Lock:
     def emergency(
         self, instant: Instant, *, scope: frozenset[str] | None = None
     ) -> LockState:
-        with self._transaction() as (state, put):
+        with self._transaction(instant) as (state, put):
             after = spend_emergency(state, self.settings, instant, scope=scope)
             put(after)
         # Logged here, not in the pure transition, which cannot know whether

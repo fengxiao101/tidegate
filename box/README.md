@@ -44,12 +44,12 @@ with a dry run. The documented route is an OpenWrt router.
 |---------|--------------|
 | `validate` | Parse the policy and print what it means. Run after every edit. |
 | `status` | What's in force right now, per client, with countdowns. |
-| `rules` | Print the nftables ruleset without loading it. `--mode` to see a hypothetical. |
+| `rules` | Print the nftables ruleset without loading it. `--mode` to see a hypothetical; add `--block-unknown-devices --lan-interface <name>` to preview that rule. |
 | `apply` | Apply once. Dry run unless `--commit`. |
-| `run` | Scheduler loop, for the service manager. `--serve` adds the status page. |
+| `run` | Scheduler loop, for the service manager. `--serve` adds the status page; `--host` picks its address (default `auto`). `--block-unknown-devices --lan-interface <name>` also blocks devices the policy doesn't list (opt-in, below). |
 | `serve` | Status page only, no enforcement. |
 | `unlock` | `status` / `request` / `confirm` / `cancel` / `emergency`. Dry run unless `--commit`. |
-| `doctor` | Is enforcement actually happening? Run this when in doubt. Also counts times our rules were removed behind our back, and warns if plaintext DNS is not forced through this box. |
+| `doctor` | Is enforcement actually happening? Run this when in doubt. Also counts times our rules were removed behind our back, and warns if plaintext DNS is not forced through this box, if devices the policy doesn't name are on the network (never blocked unless `run --block-unknown-devices` is on), or if flow offloading lets open connections skip a block. |
 | `log` | Recent audit events. |
 | `blocking` | Is a block in force? Yes if the live table drops, or if the schedule and lock say a client should be blocked — reading the last-good copy when the policy is damaged, as the scheduler does. Deleting the table changes only the first. Exit 0 yes, 1 no; the install and uninstall scripts treat anything else as yes. |
 | `record-forced install\|uninstall --commit` | For the install scripts: records a change forced through during a block in the ledger. Never refused, even past a damaged policy, because refusing it would lose the record. |
@@ -74,6 +74,11 @@ Each part is there for a reason:
 - **GRANTED** — bounded. An unbounded unlock is just "off".
 - **Expiry** — miss the confirm window and the request dies. Starting over
   costs the full delay again. That's the price.
+
+The wait only counts during a block. A request is refused while nothing it
+would unlock is blocked, and a pending one is dropped when its block ends, so
+you cannot serve the wait at 21:44 and spend it on a block that starts at
+22:00.
 
 Tune it in the policy's `lock` section (defaults shown):
 
@@ -113,11 +118,43 @@ Scope an unlock to one device with `--clients`:
 tidegate unlock request --clients laptop --commit
 ```
 
-The status page at `http://<box>:8777` has the same controls as buttons. It has
-**no password**, deliberately: anyone on the network can *request* an unlock,
-because requesting one doesn't grant it. The delay is the security boundary.
-Don't add a password and assume it hardened anything — the person you're
-defending against knows it.
+The status page at `http://<box>:8777` has buttons to request, confirm and
+cancel. It has **no password**, deliberately: anyone on the network can
+*request* an unlock, because requesting one doesn't grant it. The delay is the
+security boundary. Don't add a password and assume it hardened anything — the
+person you're defending against knows it. Two consequences:
+
+- **No emergency button.** An emergency skips the delay, so on a page with no
+  identity any device on the network could spend one, for every client. The
+  page shows how many are left; spending one is `tidegate unlock emergency
+  --commit`, which needs root on the box.
+- **Anyone on the network can cancel a pending request**, restarting its wait.
+  That can only delay an unlock, never cause one, so it is accepted.
+- **The buttons are paced**: one action a minute, for everyone. Each is a
+  line in the ledger on the router's flash, and a script looping request and
+  cancel would otherwise write thousands. The page also drops a connection
+  that has not sent its whole request within 10 seconds or sends more than
+  16 KB of headers, because it runs inside the enforcing daemon.
+
+A request from the page is never scoped: it unlocks every client. Use
+`--clients` from the command line to scope one.
+
+Where the page listens: the OpenWrt service passes the LAN address from UCI.
+Everywhere else `--host` defaults to `auto`, which uses the LAN address when
+it can be told safely: with `--lan-interface`, that interface's address;
+without, the one IPv4 address on an interface other than the default
+route's. No default route yet (early boot), or two candidates (the LAN and
+`docker0`, say), means no answer, and the page then listens on every
+interface with a warning in the log, reachable from upstream too. If you see
+that warning on a Pi or other Debian machine, set the address in
+`/etc/default/tidegate` (root-owned):
+
+```bash
+TIDEGATE_OPTIONS="--host 192.168.4.1"
+```
+
+then `systemctl restart tidegate`. Auto picks the address once, at start; a
+LAN address that will not bind falls back to every interface, also logged.
 
 ### What defeats the time lock
 
@@ -311,7 +348,7 @@ none:
 | Atomic writes of the lock state | **Proven** — per-process temp name with `O_EXCL|O_NOFOLLOW`, tested against a planted symlink and a concurrent writer's temp file |
 | Schedule agreement with the macOS layer | **Proven** — both run `shared/conformance/*.json`, and `shared/conformance/mutation_check.py` shows those cases can fail |
 | The `clear` gate and the audit ledger | **Proven against a real `nft`.** Refused while a block is in force, with the rules left loaded; `--force` removed the table from the kernel and wrote `enforcement_cleared` |
-| Generated nftables syntax | **Proven.** Every shape the generator can emit — each selector kind, both address families, exempt destinations, the empty case, the panic ruleset — is parsed by a real `nft` in `tests/test_nft_syntax.py` |
+| Generated nftables syntax | **Proven.** Every shape the generator can emit — each selector kind, both address families, exempt destinations, the empty case, the panic ruleset, the unknown-device drop — is parsed by a real `nft` in `tests/test_nft_syntax.py` |
 | Rules actually stopping packets | **Proven in containers** by `ops/verify-in-containers.sh`: a raw IP and a DNS name both unreachable from a client routed through the box, with a control probe first. Not proven on real hardware or real Wi-Fi |
 | A block ending when its window does | **Proven in containers.** A window expired while the harness watched and the block lifted on its own, with nothing pressed |
 | dnsmasq accepting the blocklist | **Proven against dnsmasq 2.93**, which is how we found it had never worked: the reload was a SIGHUP, and dnsmasq does not re-read config on SIGHUP (docs/01 §6) |
@@ -319,7 +356,10 @@ none:
 | Killing the daemon | **Proven not to work.** The kernel keeps the loaded rules, so the block stays in force with nothing running |
 | Installing, rebooting, uninstalling | **Proven in containers** (here, and on every push on GitHub's ARM runner) by `ops/verify-install.sh`, on OpenWrt 25.12 (procd) and Debian (systemd), each booted with its real init as PID 1: the dry run changes nothing, the block is in force after install, it comes back after a restart even with a damaged policy, and uninstalling during a block is refused |
 | Anything about OpenWrt beyond that | **Unproven on hardware.** The container is OpenWrt's own rootfs, but shares the Mac's Linux VM kernel; no router has run this, and real Wi-Fi bridging is untested |
-| Real Wi-Fi, and a device rotating its MAC | **Unproven.** `doctor`'s `devices visible` check is the warning for it, itself only unit-tested |
+| Real Wi-Fi, and a device rotating its MAC | **Unproven.** `doctor`'s `devices visible` and `devices not in the policy` checks are the warning for it, themselves only unit-tested |
+| `--block-unknown-devices` | **Unproven on hardware.** The generated rules are unit-tested (what is dropped, and what must still pass) and accepted by a real `nft`; no packet has been sent through them |
+| Ending open connections at a block's start (`conntrack -D`) | **Unproven on hardware.** Unit-tested: called once per block start, never every tick, never failing the block. That it ends an offloaded stream is untested |
+| `--host auto` | **Unit-tested** on sample `ip` output only |
 
 The first thing to do on real hardware is `doctor`, then
 `ops/verify-from-client.sh <box address>` from a blocked device. Until both pass, assume nothing is enforced —
@@ -386,11 +426,90 @@ sudo tcpdump -i any -n host <client-ip>
 Packets visible in `tcpdump` while a drop rule is loaded means the rule isn't
 matching. Usual cause: **the client's MAC changed.** iOS rotates its Wi-Fi MAC
 per network ("Private Wi-Fi Address"), so a MAC-only client selector can stop
-matching without warning. Fixes, in order of robustness:
+matching without warning. Fixes:
 
-1. Give the client a **static DHCP lease** and add `"ip"` alongside `"mac"` in
-   the policy. Both are matched, so either one catches it.
-2. Turn off Private Wi-Fi Address for the box's SSID on that device.
+1. Turn off Private Wi-Fi Address for the box's network on that device, then
+   put the MAC it now uses in the policy.
+2. That setting is the device owner's to turn back on. When the MAC changes
+   again, `doctor` shows the phone missing under `devices visible` and lists
+   its new MAC, marked `(random)`, under `devices not in the policy`.
+
+A **static DHCP lease does not help**: the router hands out the lease by MAC,
+so a device with a new MAC gets a different address and matches neither
+`mac` nor `ip`.
+
+**BYPASS: by default, a device the policy doesn't name is never blocked.**
+Our chain accepts whatever it doesn't drop, so a new device, a guest, or a
+named phone with a new random MAC all pass.
+
+### Devices the policy does not list (opt-in, untested on hardware)
+
+`run --block-unknown-devices --lan-interface <name>` closes most of that.
+During a `block_all` window that applies to **every** client (no `clients`
+list), traffic that a device the policy doesn't list sends from the LAN out
+to anywhere else is dropped too. **Off by default, and never yet run on a
+real router**: it has passed only unit tests and real `nft`'s syntax check.
+Try it first with someone on hand who can reach the box by cable.
+
+What still works for everyone, by construction (`ruleset.py`):
+
+- The box itself: DHCP, DNS and the status page are traffic *to* the box,
+  which this chain never sees. So the owner can still ask for an unlock.
+- Replies. Only connections a LAN device *opens* are dropped, so even naming
+  the wrong interface cannot stop the internet answering anyone.
+- The upstream router, and traffic between LAN devices on the same
+  interface (printing, AirPlay).
+- `exempt_destinations`, reached from any device.
+- Listed clients an unlock has freed. An unlock for every client also frees
+  unknown devices; a scoped one does not, because the stranger may be a
+  listed phone with a new random MAC.
+
+A window that names its clients never touches unknown devices. If the
+policy can't be applied, the fail-closed ruleset blocks unknown devices too.
+A server on the LAN that must stay up during windows (a NAS taking
+connections from outside) keeps answering inbound connections, but its own
+outgoing ones are dropped unless listed and freed. Limits: only the one
+interface is covered (a guest network or VPN on another is not), and a
+device with an inbound port forward can be reached through an outside relay.
+
+Turning it on:
+
+```bash
+# OpenWrt: the init script reads UCI; the LAN bridge comes from network.lan.device
+touch /etc/config/tidegate
+uci set tidegate.main=tidegate
+uci set tidegate.main.block_unknown_devices=1
+uci commit tidegate
+/etc/init.d/tidegate restart
+
+# Debian / systemd: in /etc/default/tidegate (root-owned), with your LAN interface
+TIDEGATE_OPTIONS="--block-unknown-devices --lan-interface wlan0"
+systemctl restart tidegate
+```
+
+Preview first: `tidegate rules --mode block_all --block-unknown-devices
+--lan-interface br-lan`. At every start `run` logs whether the option is on,
+and an error if the interface doesn't exist or carries the default route
+(then it is the WAN, and unknown devices are not being blocked). Turning the
+option off is not recorded in the ledger; those start lines are its record.
+
+**Open connections can outlive a block if flow offloading is on.** OpenWrt's
+software and hardware flow offloading move an established connection onto a
+fast path that skips the `forward` hook, so our drop only stops connections
+opened after the block starts. A video call already running keeps going until
+it ends. `doctor` warns when a flowtable is loaded; turn offloading off in
+Network > Firewall > Routing/NAT Offloading (UCI: `flow_offloading` and
+`flow_offloading_hw` in `/etc/config/firewall`).
+
+As a backstop, when a client's block starts `run` deletes that client's
+connection-tracking entries with `conntrack -D`, which takes them off the
+fast path so their next packet meets the drop. It needs the `conntrack`
+tool (`opkg install conntrack`, or `apt install conntrack`); without it,
+`run` logs a warning at each block start. Only addresses it knows are
+covered: the policy's, plus those the box currently sees for a listed MAC.
+Unknown devices' connections are not ended. **Untested on hardware**: that
+deleting the entry ends an offloaded stream is kernel behaviour we rely on,
+not something this repo has measured.
 
 ## Proving it blocks, without a Pi
 

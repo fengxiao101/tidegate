@@ -5,8 +5,10 @@
 # can't hide the history around it.
 
 import logging
+import os
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -70,6 +72,64 @@ class Recording(unittest.TestCase):
         # backstop for anything else non-JSON that slips in.
         self.log.record(audit.UNLOCK_REQUESTED, T0, scope=["laptop"])
         self.assertEqual(self.log.events()[0].detail["scope"], ["laptop"])
+
+
+class CountingIsCheap(unittest.TestCase):
+    """count() floors the emergency allowance on every tick, transaction and
+    status page load. It read and parsed the whole file into a list each
+    time: 64 MB at 100k lines, which an unauthenticated button loop could
+    write, and 8 page loads at once reached 332 MB on a 128 MB router."""
+
+    #: A request and a cancel: what the button loop wrote.
+    NOISE = (b'{"at": "2026-12-14T17:24:13.933595-05:00", "kind": "unlock_requested", '
+             b'"scope": null}\n'
+             b'{"at": "2026-12-14T17:24:13.950704-05:00", "kind": "unlock_cancelled"}\n')
+
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.path = Path(self._dir.name) / "audit.jsonl"
+        self.log = audit.AuditLog(self.path)
+
+    def test_memory_does_not_grow_with_the_file(self):
+        import tracemalloc
+        self.path.write_bytes(self.NOISE * 10_000)  # 20k lines, 1.6 MB
+        tracemalloc.start()
+        try:
+            self.assertEqual(self.log.count(audit.EMERGENCY_USED), 0)
+            _now, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        # Measured ~10 MB when it read the file into a list; streamed, a few KB.
+        self.assertLess(peak, 1_000_000)
+
+    def test_an_unchanged_file_is_not_read_again(self):
+        self.log.record(audit.EMERGENCY_USED, T0)
+        self.assertEqual(self.log.count(audit.EMERGENCY_USED), 1)
+        with mock.patch.object(audit, "_parse_line") as parse:
+            self.assertEqual(self.log.count(audit.EMERGENCY_USED), 1)
+            self.assertEqual(self.log.count(audit.UNLOCK_REQUESTED), 0)
+        parse.assert_not_called()
+
+    def test_a_new_line_is_counted_at_once(self):
+        # The cache must never hide a spent emergency: that would refill it.
+        self.log.record(audit.EMERGENCY_USED, T0)
+        self.assertEqual(self.log.count(audit.EMERGENCY_USED), 1)
+        self.log.record(audit.EMERGENCY_USED, T0)
+        self.assertEqual(self.log.count(audit.EMERGENCY_USED), 2)
+
+    def test_a_replaced_file_is_counted_again(self):
+        self.log.record(audit.EMERGENCY_USED, T0)
+        self.log.count(audit.EMERGENCY_USED)
+        replacement = self.path.with_name("new.jsonl")
+        replacement.write_text(
+            '{"at": "2026-12-07T09:00:00+00:00", "kind": "emergency_used"}\n' * 3)
+        os.replace(replacement, self.path)
+        self.assertEqual(self.log.count(audit.EMERGENCY_USED), 3)
+
+    def test_a_kind_that_is_not_a_string_is_skipped_not_fatal(self):
+        self.path.write_text('{"kind": ["emergency_used"]}\n{"kind": "emergency_used"}\n')
+        self.assertEqual(self.log.count(audit.EMERGENCY_USED), 1)
 
 
 class LockWritesToTheLedger(unittest.TestCase):

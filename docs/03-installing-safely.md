@@ -161,6 +161,44 @@ specific reason: a developer report says pf block-all rules were ignored for
 checks from a second process (`curl`) as well as its own sockets, so the VM
 can catch a recurrence of that on 27.2.
 
+### The menu bar app, inside the guest
+
+The quicker path, and the one a user takes. On the host, build and stage:
+
+```bash
+cd macos && ops/build-app.sh
+mkdir -p .build/vm-share && cp -R .build/Tidegate.app ops/vm-app-proof.sh .build/vm-share/
+```
+
+In VirtualBuddy's settings for the VM, add `macos/.build/vm-share` as a
+shared folder (read and write); macOS guests see it under
+`/Volumes/My Shared Files`. `.build` is hidden in the folder picker: press
+⌘⇧. to show it, or copy `vm-share` somewhere visible first. In the guest:
+
+1. Copy `Tidegate.app` to Applications and open it.
+2. Click **Set Up Tidegate** and type the guest's admin password. Setup takes
+   about a minute and ends with the menu showing **Internet available**, or
+   with a reason it rolled back.
+3. Click **Pause Internet** and **Resume Internet** once by hand, to check
+   the menu itself.
+4. In Terminal, with the Tidegate menu app running, run
+   `sudo "<shared folder>/vm-app-proof.sh"`. The app must be running
+   because it tells the daemon that Terminal is in front. The script:
+   - pauses, resumes and runs a timed pause;
+   - turns the gate on;
+   - simulates being away (`gate away`);
+   - checks that a download started from Terminal still connects, and
+     that the same download from a launchd job is refused.
+
+   It ends with `PROVEN`, and its log and the service logs land in the
+   shared folder.
+5. Click **Uninstall…** and type the password. The menu should return to
+   **Not set up**, and `ls /Library/LaunchDaemons | grep tidegate` should
+   print nothing.
+
+The CLI procedure below remains the test for the commitment layer, reboots
+and tampering.
+
 ### The procedure, inside the guest
 
 **Or let a script do it.** After step 1 (`tar -xzf ~/tidegate-vm.tgz`),

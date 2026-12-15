@@ -4,15 +4,18 @@
 # can't apply the rules we wanted, we must over-block loudly rather than
 # under-block quietly.
 
+import errno
 import logging
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 from pathlib import Path
 
-from tidegate import audit, lock as L, ruleset
+from tidegate import audit, lock as L, proc, ruleset
 from tidegate.enforcer import Enforcer
 from tidegate.lock import Instant, Lock, LockStore
+from tidegate.nft import Nft
 from tidegate.errors import EnforcementError
 from tidegate.policy import parse
 
@@ -502,6 +505,171 @@ class AnyFailureFailsClosed(unittest.TestCase):
         result = enforcer.apply(now=MONDAY_10AM)
         self.assertFalse(result.ok)
         self.assertTrue(nft.applied, "nothing was loaded at all")
+
+
+class AFailureToSpawnIsAnEnforcementError(unittest.TestCase):
+    """fork() fails with EAGAIN or ENOMEM when the box is out of threads or
+    memory. That OSError used to escape the fallback's handler, losing the
+    'network state is unknown' report and its recovery line."""
+
+    def spawn_fails(self):
+        exhausted = OSError(errno.EAGAIN, "Resource temporarily unavailable")
+        return mock.patch("subprocess.run", side_effect=exhausted)
+
+    def test_proc_reports_it_as_enforcement_failing(self):
+        with self.spawn_fails():
+            with self.assertRaises(EnforcementError) as caught:
+                proc.run(["nft", "list", "ruleset"])
+        self.assertIn("could not start", str(caught.exception))
+
+    def test_the_fallback_reports_unknown_state_rather_than_crashing(self):
+        nft = Nft()
+        with self.spawn_fails(), mock.patch.object(proc, "exists", return_value=True):
+            with self.assertLogs("tidegate.enforcer", level="ERROR"):
+                with self.assertRaises(EnforcementError) as caught:
+                    Enforcer(POLICY, nft=nft).apply(now=MONDAY_10AM)
+        self.assertIn("Network state is unknown", str(caught.exception))
+
+
+class APanicRulesetThatCannotBeBuiltStillBlocks(unittest.TestCase):
+    """build_panic shares build()'s code, so whatever broke the normal rules
+    could break the fallback too, and then nothing was loaded at all."""
+
+    def test_it_falls_back_to_dropping_all_forwarded_traffic(self):
+        nft = FakeNft()
+        broken = EnforcementError("refusing to write unsafe client keys")
+        with mock.patch.object(ruleset, "build", side_effect=broken):
+            with self.assertLogs("tidegate.enforcer", level="ERROR"):
+                result = Enforcer(POLICY, nft=nft).apply(now=MONDAY_10AM)
+        self.assertFalse(result.ok)
+        self.assertTrue(nft.applied, "nothing was loaded at all")
+        self.assertIn("policy drop;", nft.applied[-1])
+
+
+class AnUnreadableBlocklistIsOnlyAWarning(unittest.TestCase):
+    def test_a_decode_error_from_the_dns_writer_does_not_escape_apply(self):
+        class Garbled:
+            def write(self, policy, *, active):
+                raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+        with self.assertLogs("tidegate.enforcer", level="WARNING"):
+            result = Enforcer(POLICY, nft=FakeNft(), dns_writer=Garbled()).apply(
+                now=MONDAY_10AM
+            )
+        self.assertTrue(result.ok)
+
+
+
+#: POLICY's window, but for every client: the only kind that reaches a
+#: device the policy does not list.
+EVERYONE = parse({
+    "version": 1, "timezone": "UTC",
+    "clients": {"phone": {"label": "iPhone", "mac": "aa:bb:cc:dd:ee:ff"},
+                "laptop": {"label": "MacBook", "mac": "11:22:33:44:55:66"}},
+    "windows": [{"name": "deep work", "mode": "block_all", "days": ["mon"],
+                 "start": "09:00", "end": "12:00"}],
+})
+
+
+class UnknownDevicesFollowWindowsForEveryClient(unittest.TestCase):
+    def applied(self, policy, now, **kwargs):
+        nft = FakeNft()
+        result = Enforcer(policy, nft=nft, **kwargs).apply(now=now)
+        return result, nft.applied[-1]
+
+    def test_dropped_inside_a_window_for_every_client(self):
+        result, text = self.applied(EVERYONE, MONDAY_10AM, unknown_devices_on="br-lan")
+        self.assertIn('iifname "br-lan"', text)
+        self.assertIn("devices not in the policy", result.summary())
+
+    def test_left_alone_outside_it(self):
+        _, text = self.applied(EVERYONE, MONDAY_1PM, unknown_devices_on="br-lan")
+        self.assertNotIn("iifname", text)
+
+    def test_left_alone_by_a_window_that_names_its_clients(self):
+        _, text = self.applied(POLICY, MONDAY_10AM, unknown_devices_on="br-lan")
+        self.assertNotIn("iifname", text)
+
+    def test_left_alone_when_the_flag_is_off(self):
+        _, text = self.applied(EVERYONE, MONDAY_10AM)
+        self.assertNotIn("iifname", text)
+
+    def test_the_panic_ruleset_keeps_them_blocked(self):
+        nft = FakeNft(fail_times=1)
+        with self.assertLogs("tidegate.enforcer", level="ERROR"):
+            Enforcer(EVERYONE, nft=nft, unknown_devices_on="br-lan").apply(now=MONDAY_1PM)
+        self.assertIn('iifname "br-lan"', nft.applied[-1])
+
+
+class OpenConnectionsEndWhenABlockStarts(unittest.TestCase):
+    """B2: with flow offloading, a connection open before a window skips our
+    rules. The enforcer asks for a client's connections to be ended once, at
+    the tick its block starts -- not every tick, which would cut a client's
+    connections every 30 seconds for no gain."""
+
+    class RecordingConntrack:
+        def __init__(self, events, fail=False):
+            self.calls = []
+            self.events = events
+            self.fail = fail
+
+        def end_connections(self, policy, client_keys):
+            self.events.append("conntrack")
+            self.calls.append(frozenset(client_keys))
+            if self.fail:
+                raise EnforcementError("conntrack exploded")
+
+    def setUp(self):
+        self.events = []
+        nft = FakeNft()
+        original_apply = nft.apply
+
+        def apply(text):
+            original_apply(text)
+            self.events.append("nft")
+
+        nft.apply = apply
+        self.nft = nft
+        self.conntrack = self.RecordingConntrack(self.events)
+        self.enforcer = Enforcer(POLICY, nft=nft, conntrack=self.conntrack)
+
+    def test_at_the_window_start(self):
+        self.enforcer.apply(now=MONDAY_10AM)
+        self.assertEqual(self.conntrack.calls, [frozenset({"laptop"})])
+
+    def test_not_on_every_tick_of_the_same_window(self):
+        self.enforcer.apply(now=MONDAY_10AM)
+        self.enforcer.apply(now=MONDAY_10AM)
+        self.enforcer.apply(now=datetime(2026, 12, 7, 11, 0, tzinfo=timezone.utc))
+        self.assertEqual(len(self.conntrack.calls), 1)
+
+    def test_not_while_nothing_is_blocked(self):
+        self.enforcer.apply(now=MONDAY_1PM)
+        self.assertEqual(self.conntrack.calls, [])
+
+    def test_again_when_the_next_window_starts(self):
+        self.enforcer.apply(now=MONDAY_10AM)
+        self.enforcer.apply(now=MONDAY_1PM)
+        self.enforcer.apply(now=datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc))
+        self.assertEqual(len(self.conntrack.calls), 2)
+
+    def test_only_after_the_drop_is_loaded(self):
+        # Ended first, a connection could simply reopen before the rule lands.
+        self.enforcer.apply(now=MONDAY_10AM)
+        self.assertEqual(self.events, ["nft", "conntrack"])
+
+    def test_a_failure_never_fails_the_block(self):
+        self.conntrack.fail = True
+        with self.assertLogs("tidegate.enforcer", level="WARNING") as logged:
+            result = self.enforcer.apply(now=MONDAY_10AM)
+        self.assertTrue(result.ok)
+        self.assertIn("conntrack exploded", logged.output[0])
+
+    def test_a_panic_ends_the_newly_blocked_too(self):
+        enforcer = Enforcer(POLICY, nft=FakeNft(fail_times=1), conntrack=self.conntrack)
+        with self.assertLogs("tidegate.enforcer", level="ERROR"):
+            enforcer.apply(now=MONDAY_1PM)
+        self.assertEqual(self.conntrack.calls, [frozenset({"phone", "laptop"})])
 
 
 if __name__ == "__main__":

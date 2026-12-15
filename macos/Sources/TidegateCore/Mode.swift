@@ -7,7 +7,7 @@
 
 /// Wire names match the policy JSON exactly; the Python layer reads the same
 /// strings, so changing one here silently desynchronises the two layers.
-public enum Mode: String, CaseIterable, Comparable, Sendable {
+public enum Mode: String, CaseIterable, Codable, Comparable, Sendable {
     case allow = "allow"
     case soft = "soft"
     case blockAll = "block_all"

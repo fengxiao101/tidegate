@@ -377,11 +377,112 @@ class LockFacade(unittest.TestCase):
         self.lock.emergency(at())
         self.assertIsNone(self.lock.state(at(60)).grant)
 
+    def test_a_tick_that_changes_nothing_writes_nothing(self):
+        # last_seen_at moves every tick; counting it as a change rewrote the
+        # file every 30 s, which is flash wear on a router for no information.
+        self.lock.request(at())
+        saved = []
+        original = self.lock.store.save
+        self.lock.store.save = lambda state: (saved.append(state), original(state))
+        self.lock.tick(at(1))
+        self.lock.tick(at(2))
+        self.assertEqual(saved, [])
+
+    def test_a_tick_that_changes_something_still_writes(self):
+        self.lock.emergency(at())
+        self.lock.tick(at(60))
+        self.assertIsNone(self.lock.store.load().grant)
+
     def test_dry_run_store_never_writes(self):
         path = Path(self._dir.name) / "dry.json"
         Lock(SETTINGS, LockStore(path, dry_run=True)).request(at())
         self.assertFalse(path.exists())
 
+
+
+class AWaitCountsOnlyDuringABlock(unittest.TestCase):
+    """Measured by the fourth review: a request at 21:44, confirmed at 22:03,
+    lifted a 22:00 block for half an hour having waited while nothing was
+    blocked. The wait is the price of an unlock, so it is paid in a block."""
+
+    #: The schedule: phone blocked from 22:00, i.e. from wall minute 60 on
+    #: this fixture's clock (WALL0 is 09:00; only the shape matters here).
+    BLOCK_STARTS = WALL0 + timedelta(minutes=60)
+
+    def restricted_at(self, wall):
+        return frozenset({"phone"}) if wall >= self.BLOCK_STARTS else frozenset()
+
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.lock = Lock(SETTINGS, LockStore(Path(self._dir.name) / "lock.json"),
+                         restricted_at=self.restricted_at)
+
+    def test_a_request_before_the_block_is_refused(self):
+        with self.assertRaisesRegex(L.LockError, "nothing this unlock would lift"):
+            self.lock.request(at(44))
+        self.assertIsNone(self.lock.state(at(44)).pending)
+
+    def test_a_request_during_the_block_is_taken(self):
+        self.lock.request(at(60))
+        self.lock.confirm(at(75))
+        self.assertIn("phone", self.lock.granted_clients(at(75), CLIENTS))
+
+    def test_a_request_for_clients_that_are_free_is_refused(self):
+        with self.assertRaises(L.LockError):
+            self.lock.request(at(60), scope=frozenset({"laptop"}))
+        self.lock.request(at(60), scope=frozenset({"phone", "laptop"}))
+
+    def test_a_pending_request_is_dropped_when_its_block_ends(self):
+        ends = WALL0 + timedelta(minutes=70)
+        self.lock.restricted_at = lambda wall: (
+            frozenset({"phone"}) if self.BLOCK_STARTS <= wall < ends else frozenset())
+        self.lock.request(at(60))
+        # Read paths see it gone at once; the tick persists that.
+        self.assertIsNone(self.lock.state(at(71)).pending)
+        self.lock.tick(at(71))
+        self.assertIsNone(self.lock.store.load().pending)
+        with self.assertRaisesRegex(L.LockError, "nothing to confirm"):
+            self.lock.confirm(at(76))
+
+    def test_the_reviewers_evening_cannot_be_replayed(self):
+        # The real schedule, end to end: a 22:00-06:00 block.
+        from tidegate import schedule
+        from tidegate.policy import parse
+        policy = parse({"version": 1, "timezone": "UTC",
+                        "clients": {"phone": {"mac": "aa:bb:cc:dd:ee:ff"}},
+                        "windows": [{"name": "night", "mode": "block_all", "days": ["everyday"],
+                                     "start": "22:00", "end": "06:00"}]})
+        lock = Lock(policy.lock, LockStore(Path(self._dir.name) / "evening.json"),
+                    restricted_at=lambda wall: schedule.restricted_now(policy, wall))
+        evening = datetime(2026, 12, 14, 21, 44, tzinfo=timezone.utc)
+
+        def clock(minutes):
+            return Instant.at(evening + timedelta(minutes=minutes), MONO0 + minutes * 60)
+
+        with self.assertRaises(L.LockError):
+            lock.request(clock(0))
+        with self.assertRaises(L.LockError):
+            lock.confirm(clock(19.5))
+        self.assertEqual(lock.granted_clients(clock(20), ("phone",)), frozenset())
+
+    def test_soft_blocks_count_as_blocks(self):
+        # An unlock lifts soft mode too, so a wait during one is a real wait.
+        from tidegate import schedule
+        from tidegate.policy import parse
+        policy = parse({"version": 1, "timezone": "UTC",
+                        "clients": {"phone": {"mac": "aa:bb:cc:dd:ee:ff"}},
+                        "windows": [{"name": "focus", "mode": "soft", "days": ["everyday"],
+                                     "start": "00:00", "end": "24:00"}],
+                        "blocked_domains": ["example.com"]})
+        self.assertEqual(schedule.restricted_now(policy, WALL0), frozenset({"phone"}))
+
+    def test_covers_a_block(self):
+        restricted = frozenset({"phone"})
+        self.assertTrue(L.covers_a_block(None, restricted))
+        self.assertFalse(L.covers_a_block(None, frozenset()))
+        self.assertTrue(L.covers_a_block(frozenset({"phone", "laptop"}), restricted))
+        self.assertFalse(L.covers_a_block(frozenset({"laptop"}), restricted))
 
 
 class Transactions(unittest.TestCase):
@@ -459,7 +560,7 @@ class Transactions(unittest.TestCase):
                      "def emergency"):
             body = source.split(name, 1)[1].split("\n    def ", 1)[0]
             self.assertIn(
-                "transaction()", body,
+                "self._transaction(instant)", body,
                 f"Lock.{name.removeprefix('def ')} writes without the lock",
             )
 

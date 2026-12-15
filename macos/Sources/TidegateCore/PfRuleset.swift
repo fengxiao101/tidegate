@@ -48,8 +48,14 @@ public enum PfRuleset {
     /// blocks anything. The one property worth comparing between the two:
     /// pfctl normalises what it prints (`port 68` comes back `port = 68`), so
     /// comparing text would cry wolf, but block-or-not survives any rewrite.
+    ///
+    /// The on-demand gate's ruleset is not counted: it is a voluntary
+    /// security setting, not a commitment, so it must not make the installer
+    /// or uninstaller refuse as a scheduled block would.
     public static func blocks(_ text: String) -> Bool {
-        ruleLines(text).contains { $0.hasPrefix("block") }
+        let rules = ruleLines(text)
+        if rules.contains(where: { $0.contains("<\(gateTable)>") }) { return false }
+        return rules.contains { $0.hasPrefix("block") }
     }
 
     /// The actual rules in a ruleset: comments and blank lines dropped.
@@ -83,15 +89,27 @@ public enum PfRuleset {
     /// principle it is a channel to the internet. Accepted: the adversary here
     /// is the owner wanting to browse, not malware tunnelling over DHCP.
     private static let safetyRails: [(rule: String, why: String)] = [
-        ("pass out quick on lo0 all",
+        (loopbackRail,
          "loopback — blocking it breaks apps that have nothing to do with the internet"),
-        ("pass out quick proto udp from any port 68 to any port 67",
+        (alwaysPass("proto udp from any port 68 to any port 67"),
          "DHCP — without it the lease lapses and the machine loses its address"),
-        ("pass out quick inet from any to 169.254.0.0/16",
+        (alwaysPass("inet from any to 169.254.0.0/16"),
          "IPv4 link-local, cannot be routed off the link"),
-        ("pass out quick inet6 from any to fe80::/10",
+        (alwaysPass("inet6 from any to fe80::/10"),
          "IPv6 link-local, cannot be routed off the link"),
     ]
+
+    /// In every ruleset that blocks, the panic one included.
+    static let loopbackRail = alwaysPass("on lo0 all")
+
+    /// GOTCHA: a bare `pass` means `flags S/SA keep state` in pf: it matches
+    /// only a connection's first packet. A server's reply goes OUT too, and on
+    /// lo0 even a local server's replies do, so they fell through to the block
+    /// and localhost broke (measured in the VM, 2026-12-14). `no state` passes
+    /// every packet to these destinations, whoever opened the connection.
+    private static func alwaysPass(_ match: String) -> String {
+        "pass out quick \(match) no state"
+    }
 
     private static func header(_ intent: String) -> [String] {
         [
@@ -158,6 +176,180 @@ public enum PfRuleset {
         }
     }
 
+    // MARK: - The on-demand gate (docs/08 §6.1)
+
+    /// pf table holding "the whole internet" while the gate is open, and
+    /// nothing while it is closed. A table changes in one kernel call with
+    /// no reload, so opening on a key press is fast. Empty means closed: a
+    /// table lost in a reload fails closed, never open.
+    public static let gateTable = "tidegate_open"
+
+    /// What the table holds while open: the whole internet as two halves
+    /// per family, avoiding any special case pf might have for /0.
+    public static let gateOpenAddresses = ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"]
+
+    /// pf table holding the private ranges while this Mac is on a network
+    /// the user trusts (docs/08 §7), and nothing otherwise. A table, so
+    /// moving between home and a café needs no reload; empty means untrusted.
+    public static let lanTable = "tidegate_lan"
+    /// What a trusted network opens: private ranges, link-local, and the
+    /// multicast and broadcast addresses that discovery uses (AirPlay,
+    /// printers, SSDP), which break while away or in Strict without them.
+    public static let privateRanges = [
+        "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16",
+        "224.0.0.0/4", "255.255.255.255", "fc00::/7", "fe80::/10", "ff00::/8",
+    ]
+    /// Where a DHCP server may be: private ranges and carrier-grade NAT.
+    static let dhcpServers = "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10"
+
+    /// The sub-ruleset (an anchor inside ours) holding one rule per
+    /// connection the gate let through while closed (AwayGate.swift). Not a
+    /// table of addresses: an address in a table was open to EVERY program,
+    /// so malware could have a trusted app open its server and then use the
+    /// opening itself (review, 2026-12-15). A rule names one connection.
+    /// Its full path is "tidegate/tidegate_away"; pf logs it by this name.
+    public static let awayAnchor = "tidegate_away"
+
+    /// Whether a pf log record's anchor name is this gate's.
+    public static func isOurs(ruleset: String) -> Bool {
+        ruleset == anchor || ruleset == awayAnchor
+    }
+
+    /// The rule that lets exactly one connection through: this Mac's address
+    /// and port, the server's address and port. The kernel's retry of that
+    /// connection matches it; nothing else can (TCP allows one socket per
+    /// such four, and the program holding it is the one the gate allowed).
+    /// `keep state`: the connection outlives the rule.
+    public static func connectionRule(_ connection: OpenConnection) -> String {
+        let family = connection.remoteAddress.contains(":") ? "inet6" : "inet"
+        let proto = connection.transport == .tcp ? "tcp" : "udp"
+        return "pass out log quick \(family) proto \(proto) from \(connection.localAddress) port "
+            + "\(connection.localPort) to \(connection.remoteAddress) port \(connection.remotePort) keep state"
+    }
+
+    /// The system's own name servers (`scutil --dns`). Name lookups may go
+    /// only there, so data cannot leave by asking a resolver an attacker
+    /// runs (DNS tunnelling). The daemon keeps it current per network.
+    public static let resolverTable = "tidegate_dns"
+
+    /// The gate's rules. Local plumbing always; the local network only
+    /// when trusted; name lookups to the system's resolvers and Apple's
+    /// network always (push, updates, time, Find My); everything else only
+    /// through the open table, or, while closed, one connection's own rule
+    /// (AwayGate.swift); nothing starting from outside.
+    ///
+    /// Unlike the other rulesets this one blocks INBOUND too, so each rule
+    /// says which way it goes. Only this Mac's own links (loopback, AirDrop)
+    /// pass both ways without saying. Connections open when the gate closes
+    /// keep their pf state and finish: closing stops new ones, cuts nothing.
+    ///
+    /// BYPASS: lookups to the system's own resolvers still carry data out
+    /// (they forward anything). Narrower than any resolver at all.
+    ///
+    /// `log` on the gate's rules: a dropped attempt is how the daemon hears
+    /// a trusted app asking while you are away, and the passes and drops
+    /// together are the daily traffic report (BlockedAttempts.swift). With
+    /// `keep state` pf logs only a connection's first packet, so the cost is
+    /// one record per connection, not per packet.
+    public static func buildGate(policy: Policy) -> String {
+        // Every rule has a direction, except those bound to an interface
+        // that never leaves this Mac or this link. A rule like
+        // "from <lan> to any" with no direction matches the Mac's OWN
+        // packets, since its address is a local one: on a trusted network
+        // that opened everything, both ways (review, 2026-12-15).
+        let ownLinks = ["on lo0 all", "on { awdl0, llw0 } all"].map(bothWays)  // AirDrop's links
+        let neighbours = [
+            "# Link-local neighbours: this Mac may reach them and hear back;",
+            "# they may not start anything (on a café network they are strangers).",
+            "pass out quick inet to 169.254.0.0/16 keep state",
+            "pass out quick inet6 to fe80::/10 keep state",
+            "# Bonjour (mDNS), multicast only, both ways.",
+            bothWays("proto udp from any to { 224.0.0.251, ff02::fb } port 5353"),
+            "# DHCP: asks go to the broadcast address or a private server; answers",
+            "# come only from private servers. Any server at all would be a two-way",
+            "# UDP channel for any program that binds port 68.",
+            "# GOTCHA: a Mac plugged straight into a modem whose DHCP server has a",
+            "# public address gets no lease; turn Tidegate off there (docs/09, G13).",
+            "pass out quick inet proto udp from any port 68 to { 255.255.255.255, \(dhcpServers) } port 67 no state",
+            "pass in quick inet proto udp from { \(dhcpServers), 169.254.0.0/16 } port 67 to any port 68 no state",
+            "pass out quick inet6 proto udp from any port 546 to ff02::1:2 port 547 no state",
+            "pass in quick inet6 proto udp from fe80::/10 port 547 to any port 546 no state",
+            "# ICMPv6 errors (incl. Packet Too Big), neighbour discovery and",
+            "# multicast listener messages: IPv6 breaks without them (RFC 4890).",
+            bothWays("inet6 proto ipv6-icmp all icmp6-type { 1, 2, 3, 4, 130, 131, 132, 133, 134, 135, 136, 137, 143 }"),
+        ]
+        let trusted = [
+            "pass out quick to <\(lanTable)> no state",
+            "pass in quick from <\(lanTable)> no state",
+        ]
+        return render(
+            header("Mode: on-demand gate — open only while the table <\(gateTable)> is filled.")
+            + [gateTable, lanTable, resolverTable].map { "table <\($0)> persist" }
+            + ["# This Mac itself, and AirDrop's own links."] + ownLinks
+            + [
+                "# Name lookups to the system's resolvers only, on any network: any",
+                "# other resolver could be an attacker's (DNS tunnelling). Before the",
+                "# local network, so lookups to the router are logged too.",
+                "pass out log quick proto { tcp, udp } from any to <\(resolverTable)> port 53 keep state",
+                "block drop out log quick proto { tcp, udp } from any to any port 53",
+              ]
+            + neighbours
+            + ["# The local network, only while <\(lanTable)> is filled (a trusted network)."]
+            + trusted
+            + [
+                "# Apple's own network (push, updates, time, Find My).",
+                "# BYPASS: open to every program (docs/09, G14).",
+                "pass out log quick inet from any to 17.0.0.0/8 keep state",
+                "# While closed: single connections the gate allowed, one rule each.",
+                "anchor \"\(awayAnchor)\"",
+              ]
+            + exemptionRules(policy, logged: true)
+            + [
+                "# Open: the daemon fills this table while someone is using the Mac.",
+                "pass out log quick from any to <\(gateTable)> keep state",
+                "# Closed: new connections out (the daemon hears who asked), and",
+                "# anything starting from outside.",
+                "block drop out log quick all",
+                "block drop in log quick all",
+            ]
+        )
+    }
+
+    /// Stateless, both directions: for traffic that must always flow under a
+    /// ruleset that also blocks inbound (see `alwaysPass` for why no state).
+    private static func bothWays(_ match: String) -> String {
+        "pass quick \(match) no state"
+    }
+
+    /// A voluntary pause keeps private-network traffic working while dropping
+    /// public internet traffic. This is intentionally easier to bypass than a
+    /// locked block: another local device can act as a proxy. The menu bar
+    /// uses it only when it is adding a block, never in place of a scheduled
+    /// or locked block_all decision.
+    public static func buildQuickPause(policy: Policy, note: String? = nil) -> String {
+        let extra = note.map { ["#", "# \($0)"] } ?? []
+        let localNetworks = ["# Private and local networks stay available during a quick pause."]
+            + [
+                "inet from any to 10.0.0.0/8",
+                "inet from any to 172.16.0.0/12",
+                "inet from any to 192.168.0.0/16",
+                "inet from any to 224.0.0.0/24",
+                "inet6 from any to fc00::/7",
+                "inet6 from any to ff02::/16",
+            ].map(alwaysPass)
+        return render(
+            header("Mode: quick pause — public internet blocked; local network available.")
+            + extra
+            + safetyRails.flatMap { ["# \($0.why)", $0.rule] }
+            + localNetworks
+            + exemptionRules(policy)
+            + [
+                "# Public destinations that reach this point are paused.",
+                "block drop out quick all",
+            ]
+        )
+    }
+
     /// The strictest ruleset we can state without consulting the policy.
     /// Used when we cannot work out what *should* be blocked: over-blocking
     /// loudly beats under-blocking quietly.
@@ -167,7 +359,7 @@ public enum PfRuleset {
             // Only loopback. No DHCP rail: a machine that cannot renew its
             // lease is more blocked, which is the safe direction here, and the
             // owner is meant to notice this state rather than live in it.
-            + ["pass out quick on lo0 all"]
+            + [loopbackRail]
             + ["block drop out quick all"]
         )
     }
@@ -178,10 +370,12 @@ public enum PfRuleset {
     /// BYPASS: an exempt destination is reachable on every port, so any device
     /// there that reaches the internet can relay it back (a proxy app on a
     /// phone). validate warns about every range; docs/policy.md says why.
-    private static func exemptionRules(_ policy: Policy) -> [String] {
+    /// `logged`: the gate logs them for the daily report, like its own rules.
+    private static func exemptionRules(_ policy: Policy, logged: Bool = false) -> [String] {
         guard !policy.exemptDestinations.isEmpty else { return [] }
+        let pass = logged ? "pass out log quick" : "pass out quick"
         let rules = policy.exemptDestinations
-            .map { "pass out quick \($0.family == 4 ? "inet" : "inet6") from any to \($0.value)" }
+            .map { "\(pass) \($0.family == 4 ? "inet" : "inet6") from any to \($0.value)" }
             .sorted()
         return ["# Exempted by the policy."] + rules
     }

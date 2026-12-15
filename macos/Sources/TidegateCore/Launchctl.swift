@@ -6,7 +6,7 @@
 // loaded and refuses to start it ("BTM policy"). `launchctl print` then
 // succeeds and reports no pid.
 //
-// One of three external commands this package runs; see Pfctl's note.
+// Runs launchctl through Subprocess, like every other system tool here.
 
 import Foundation
 
@@ -41,17 +41,8 @@ public struct Launchctl: ServiceInspector, Sendable {
     /// `launchctl print system/<label>`: nil when launchd does not hold the
     /// job (it exits non-zero), the description when it does.
     private func printJob(_ label: String) throws -> String? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = ["print", "system/\(label)"]
-        let out = Pipe()
-        process.standardOutput = out
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { return nil }
-        return String(decoding: data, as: UTF8.self)
+        let result = try Subprocess.run(executable, ["print", "system/\(label)"])
+        return result.status == 0 ? result.stdout : nil
     }
 
     /// A running job reports its pid; a job launchd is holding but not

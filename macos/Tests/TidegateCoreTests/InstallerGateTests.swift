@@ -227,7 +227,11 @@ final class InstallerGateTests: XCTestCase {
         let uninstall = try keyLists(Self.uninstaller)
         XCTAssertTrue(uninstall.accepted.isSubset(of: table),
                       "uninstall.sh accepts keys the binary never prints: \(uninstall.accepted.subtracting(table))")
-        XCTAssertEqual(uninstall.required, uninstall.accepted,
-                       "uninstall.sh should require exactly the keys it sets")
+        // Optional: an older binary does not print it, and the recovery path
+        // must still run. uninstall.sh says so where it uses it.
+        let optional: Set = ["TRAFFIC_DIRECTORY", "GATE_SETTINGS", "KNOWN_APPS"]
+        XCTAssertTrue(optional.isSubset(of: uninstall.accepted))
+        XCTAssertEqual(uninstall.required, uninstall.accepted.subtracting(optional),
+                       "uninstall.sh should require exactly the keys it sets, bar the optional ones")
     }
 }

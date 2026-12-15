@@ -11,6 +11,11 @@
 Description=Tidegate internet blocker
 After=network-online.target
 Wants=network-online.target
+# Never give up restarting. The default (5 starts in 10 s) cannot trip with
+# RestartSec=5, but the daemon dying for good freezes the rules where they
+# were, so this does not rest on that arithmetic. Same as the OpenWrt
+# script's `respawn 3600 5 0`.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -22,7 +27,16 @@ User=root
 # is what the OpenWrt init script and the `tidegate` command use too.
 Environment=PYTHONPATH=/opt/tidegate
 WorkingDirectory=/
-ExecStart=/usr/bin/python3 -P -m tidegate --policy /etc/tidegate/policy.json run --serve
+# Options for `run` go in /etc/default/tidegate (optional, root-owned), so
+# they survive a reinstall of this file. For example:
+#   TIDEGATE_OPTIONS="--host 192.168.4.1"
+#   TIDEGATE_OPTIONS="--block-unknown-devices --lan-interface wlan0"
+# Unquoted $TIDEGATE_OPTIONS is split into words; unset, it adds none.
+# The status page's --host defaults to auto: the LAN address when exactly one
+# interface other than the default route's has one, else every interface,
+# with a warning in the journal. Set --host if the warning appears.
+EnvironmentFile=-/etc/default/tidegate
+ExecStart=/usr/bin/python3 -P -m tidegate --policy /etc/tidegate/policy.json run --serve $TIDEGATE_OPTIONS
 Restart=always
 RestartSec=5
 

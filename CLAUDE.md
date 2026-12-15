@@ -6,11 +6,23 @@ Instructions for Claude Code working in this repository.
 
 ## 1. What this project is
 
-A **layered internet blocker**: a system that can actually stop the owner of a
-device from reaching the internet during chosen periods, and that is hard to
-undo on impulse.
+**An on-demand internet gate for security** (purpose decided 2026-12-14).
+When Tidegate is **on**, the Mac's internet is closed by default, opens the
+moment something the user is doing needs it, and closes again once that is
+finished. It should feel like normal internet, but most of the time nothing
+can reach the Mac and background software (malware included) cannot reach
+the internet. Incoming connections stay blocked while it is on. **Off** means
+normal internet. **On does NOT mean "internet off"**: a pause switch was only
+the first step. The design, threat model and phases are in
+`docs/08-on-demand-gate.md`. Read it before any gate, UI or engine work.
 
-The key finding from `docs/01-research-findings.md`:
+Tidegate began as a **self-control blocker**: schedules, locked sessions, an
+unlock that costs a wait, emergencies, a ledger, a router box. Those features
+**stay in the engine, tested, and hidden from the app**. Do not delete them,
+and keep docs honest that they exist. They are designed in
+`docs/02-architecture-and-plan.md`.
+
+The key platform finding from `docs/01-research-findings.md`:
 
 > On iOS, no app can disconnect the device from the internet — Apple exposes no
 > API to turn off Wi-Fi or cellular. Every on-device blocker is a *filter* the
@@ -18,18 +30,26 @@ The key finding from `docs/01-research-findings.md`:
 > weakness must live **outside** the device, or behind a credential the user
 > doesn't hold.
 
-So this is three cooperating layers, not one app:
+The engine has three enforcement layers:
 
 | Layer | Name | Runs on | Strength |
 |-------|------|---------|----------|
 | 0 | **Box** | Small Linux box between devices and internet | Strongest — off-device |
-| 1 | **macOS agent** | The Mac | Strong — root packet filter |
+| 1 | **macOS app + service** | The Mac | Strong — root packet filter |
 | 2 | **iOS app** | The iPhone | Weakest — user-revocable by design |
 
-Plus a **commitment layer**: time locks, physical tokens, passcodes held by
-someone else. Blocking is the easy part; commitment is the product.
+The product is a simple macOS menu bar app, Caffeine-like: one On/Off
+switch, a one-password setup, and no terminal or JSON in ordinary use. The
+command-line tool is the engine's test and diagnostic interface.
 
-Read `docs/02-architecture-and-plan.md` before coding. Build phases in order.
+**Anything that can turn protection off is a security boundary.** A
+user-level process must not be able to flip the switch or weaken the rules.
+`docs/08` §7 covers this.
+
+Read `docs/08-on-demand-gate.md` before gate work,
+`docs/07-menu-bar-app.md` before UI work and
+`docs/02-architecture-and-plan.md` before enforcement work. Build in the
+phase order of `docs/08` §8.
 
 ---
 
@@ -181,6 +201,9 @@ CLAUDE.md
 docs/01-research-findings.md     what's possible, with sources
 docs/02-architecture-and-plan.md the design and build phases
 docs/03-installing-safely.md     how to install Layer 1 without stranding a Mac
+docs/07-menu-bar-app.md          the menu bar app's UI and app/service boundary
+docs/08-on-demand-gate.md        the gate: purpose, threat model, design, phases
+docs/09-open-gaps.md             every known unfixed gap; update it when one closes
 box/                             Layer 0 — hardware box (Phase 1)
 macos/                           Layer 1 — menu bar app + helper
 ios/                             Layer 2 — Screen Time app

@@ -89,6 +89,31 @@ def blocked_now(policy: Policy, moment: datetime, granted: frozenset[str]) -> fr
     return clients_in_mode(policy, moment, Mode.BLOCK_ALL) - granted
 
 
+def restricted_now(policy: Policy, moment: datetime) -> frozenset[str]:
+    """Clients the schedule blocks or soft-blocks at `moment`: everything an
+    unlock would lift (the enforcer subtracts a grant from both). The lock
+    counts a wait only while its scope meets this set."""
+    return frozenset(
+        key for key, mode in modes_by_client(policy, moment).items() if mode is not Mode.ALLOW
+    )
+
+
+def unknown_devices_blocked(policy: Policy, moment: datetime, granted: frozenset[str]) -> bool:
+    """Should a device the policy does not list be blocked at `moment`?
+
+    Only a block_all window for every client reaches it: one that names its
+    clients has not named this one. An unlock lifts it only when it lifts
+    every listed client, because the stranger may be one of them under a new
+    random MAC.
+    """
+    for_everyone = any(
+        window.client_keys is None and window.mode is Mode.BLOCK_ALL
+        for window in active_windows(policy, moment)
+    )
+    everyone_unlocked = bool(granted) and granted >= frozenset(policy.clients)
+    return for_everyone and not everyone_unlocked
+
+
 # --- countdowns --------------------------------------------------------------
 #
 # The status page needs "blocked for another 38 minutes". Rather than invert the

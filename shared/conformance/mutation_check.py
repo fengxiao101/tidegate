@@ -62,6 +62,7 @@ INSTALL_SH = ROOT / "macos/ops/install.sh"
 UNINSTALL_SH = ROOT / "macos/ops/uninstall.sh"
 PFCTL_SWIFT = ROOT / "macos/Sources/TidegateCore/Pfctl.swift"
 CLI_SWIFT = ROOT / "macos/Sources/tidegatectl/main.swift"
+DAEMON_SWIFT = ROOT / "macos/Sources/tidegatectl/Daemon.swift"
 PFCONF_SWIFT = ROOT / "macos/Sources/TidegateCore/PfConf.swift"
 RELEASE_SWIFT = ROOT / "macos/Sources/TidegateCore/Release.swift"
 UI_PY = ROOT / "box/tidegate/ui.py"
@@ -75,6 +76,18 @@ ENFORCER_PY = ROOT / "box/tidegate/enforcer.py"
 DNS_PY = ROOT / "box/tidegate/dns.py"
 DOCTOR_PY = ROOT / "box/tidegate/doctor.py"
 AGENT_SWIFT = ROOT / "macos/Sources/TidegateCore/MacAgent.swift"
+QUICK_PAUSE_SWIFT = ROOT / "macos/Sources/TidegateCore/QuickPause.swift"
+GATE_SWIFT = ROOT / "macos/Sources/TidegateCore/Gate.swift"
+GATE_CONTROLLER_SWIFT = ROOT / "macos/Sources/TidegateCore/GateController.swift"
+CONTROL_SWIFT = ROOT / "macos/Sources/TidegateCore/Control.swift"
+AWAY_SWIFT = ROOT / "macos/Sources/TidegateCore/AwayGate.swift"
+CODE_IDENTITY_SWIFT = ROOT / "macos/Sources/TidegateCore/CodeIdentity.swift"
+PFLOG_SWIFT = ROOT / "macos/Sources/TidegateCore/BlockedAttempts.swift"
+SOCKETS_SWIFT = ROOT / "macos/Sources/TidegateCore/SocketScanner.swift"
+ADMIN_SWIFT = ROOT / "macos/Sources/TidegateCore/AdminCommand.swift"
+GATE_SETTINGS_SWIFT = ROOT / "macos/Sources/TidegateCore/GateSettings.swift"
+AUDIT_REPORT_SWIFT = ROOT / "macos/Sources/TidegateCore/AuditReport.swift"
+TRAFFIC_SWIFT = ROOT / "macos/Sources/TidegateCore/TrafficRecord.swift"
 
 # (language, file, description, find, replace)
 class Mutation(NamedTuple):
@@ -257,8 +270,9 @@ _TABLE = [
 
     # From the adversarial review of 2026-12-10.
     ("python", AUDIT_PY, "ledger: lines split by splitlines() again",
-     '        for number, line in enumerate(raw.split("\\n"), 1):',
-     '        for number, line in enumerate(raw.splitlines(), 1):', "full"),
+     "                for number, raw in enumerate(handle, 1):",
+     "                for number, raw in enumerate([line.encode() for line in "
+     "handle.read().decode('utf-8', 'replace').splitlines()], 1):", "full"),
     # Aimed at the real fix. An earlier version of this mutation removed a
     # line that stripped a trailing \r, and survived: \r is JSON whitespace,
     # so that line was dead code. The mutation tool found it.
@@ -338,8 +352,8 @@ _TABLE = [
      "        pass\n    except PolicyError as exc:\n        print(\n            f\"WARNING", "full"),
 
     ("python", UI_PY, "status page: DNS rebinding can spend an emergency",
-     "            if host is not None and not names_this_box(host):",
-     "            if False:", "full"),
+     "            return host is not None and not names_this_box(host)",
+     "            return False", "full"),
     ("python", MAIN_PY, "unlock: a foreign policy sets the cost of an unlock",
      "    if not files.same_file(args.policy, DEFAULT_POLICY_PATH):",
      "    if False:", "full"),
@@ -365,9 +379,53 @@ _TABLE = [
      "    blocking = \" drop\" in live", "full"),
 
     ("python", AUDIT_PY, "ledger: one unconvertible line stops every unlock",
-     "            except (ValueError, RecursionError):\n                logger.warning(\"skipping unreadable audit line",
-     "            except json.JSONDecodeError:\n                logger.warning(\"skipping unreadable audit line",
+     "    except (ValueError, RecursionError):\n        logger.warning(\"skipping unreadable audit line",
+     "    except json.JSONDecodeError:\n        logger.warning(\"skipping unreadable audit line",
      "full"),
+
+    # From the fourth review of the box (2026-12-15): ways the status page,
+    # which runs inside the enforcing daemon, could be used to take it down
+    # or to get an unlock cheaper. One block, prefixed "box review 4:".
+    ("python", UI_PY, "box review 4: the request deadline is per read again",
+     "        remaining = deadline - time.monotonic()",
+     "        remaining = 10", "full"),
+    ("python", UI_PY, "box review 4: request headers are buffered without limit",
+     "        if len(received) > limit:\n            raise HeadTooLarge",
+     "        if False:\n            raise HeadTooLarge", "full"),
+    ("python", UI_PY, "box review 4: one address can take every slot",
+     "            if self._held[address] >= self._max_per_client:\n                return False",
+     "            if False:\n                return False", "full"),
+    ("python", UI_PY, "box review 4: page actions are not paced",
+     "                if wait > 0:\n                    return wait",
+     "                if False:\n                    return wait", "full"),
+    ("python", UI_PY, "box review 4: a rebound page can read the status",
+     "            if self._foreign_host():\n                self._refuse_foreign()\n"
+     "                return\n            route",
+     "            route", "full"),
+    ("python", UI_PY, "box review 4: the schedule is worked out on every load",
+     "        if entry is not None and entry[0] == minute and entry[1] == policy:",
+     "        if False:", "full"),
+    ("python", LOCK_PY, "box review 4: a wait can be served before its block starts",
+     "            if restricted is not None and not covers_a_block(scope, restricted):",
+     "            if False:", "full"),
+    ("python", LOCK_PY, "box review 4: a pending request outlives its block",
+     "    if pending is None or covers_a_block(pending.scope, restricted):",
+     "    if True:", "full"),
+    ("python", MAIN_PY, "box review 4: the installed lock does not know the schedule",
+     "        restricted_at=functools.partial(schedule.restricted_now, policy),",
+     "        restricted_at=None,", "full"),
+    ("python", AUDIT_PY, "box review 4: the ledger is read whole to count it",
+     "                for number, raw in enumerate(handle, 1):",
+     "                for number, raw in enumerate(handle.read().split(b'\\n'), 1):", "full"),
+    ("python", AUDIT_PY, "box review 4: a cached count hides a new emergency",
+     "            if signature is not None and self._counted_for == signature:",
+     "            if self._counted_for is not None:", "full"),
+    ("python", ROOT / "box/tidegate/files.py",
+     "box review 4: an atomic write removes another writer's temp file",
+     "    descriptor = os.open(temp, flags, mode)\n    try:\n",
+     "    try:\n        descriptor = os.open(temp, flags, mode)\n", "full"),
+    ("python", ROOT / "box/ops/tidegate.init", "box review 4: procd gives up after five deaths",
+     "    procd_set_param respawn 3600 5 0", "    procd_set_param respawn", "full"),
 
     # Strictness: the install gates let a tightening through during a block
     # on this answer, so a wrong "stricter" is an unrecorded unlock.
@@ -485,7 +543,7 @@ _TABLE = [
      '        activeLines(text).contains { $0.contains("load " + anchorLine) }', "full"),
     ("swift", CLI_SWIFT, "cli: a committed change with another policy goes through",
      "        try refuseUnsafeInvocation(command, options)\n", "", "full"),
-    ("swift", CLI_SWIFT, "cli: run starts without saying whether it enforces",
+    ("swift", DAEMON_SWIFT, "cli: run starts without saying whether it enforces",
      'guard options.commit != options.dryRun else {\n        throw Failure(\n            "run needs',
      'guard true else {\n        throw Failure(\n            "run needs', "full"),
     ("swift", PFCTL_SWIFT, "apply: rules are loaded before they are written down",
@@ -496,7 +554,202 @@ _TABLE = [
     ("swift", UNINSTALL_SH, "uninstall: a block in force is lifted without --force",
      "        if [[ $FORCE -eq 0 ]]; then", "        if false; then", "full"),
     ("swift", UNINSTALL_SH, "uninstall: sets a key it never checks is present",
-     "           LOCK_STATE UNINSTALLER; do", "           UNINSTALLER; do", "full"),
+     "           LOCK_STATE SERVICE_STATUS QUICK_PAUSE APP_REQUIREMENT UNINSTALLER; do",
+     "           SERVICE_STATUS QUICK_PAUSE APP_REQUIREMENT UNINSTALLER; do", "full"),
+    ("swift", AGENT_SWIFT, "quick pause weakens an existing scheduled block",
+     "        let quickPauseAddsBlock = quickPause && decision.mode < .blockAll",
+     "        let quickPauseAddsBlock = quickPause", "full"),
+    ("swift", QUICK_PAUSE_SWIFT, "a named pipe as the request freezes the root daemon",
+     "O_RDONLY | O_NOFOLLOW | O_NONBLOCK", "O_RDONLY | O_NOFOLLOW", "full"),
+    ("swift", QUICK_PAUSE_SWIFT, "a hard link points root at another file",
+     "info.st_nlink == 1 else {", "true else {", "full"),
+    ("swift", QUICK_PAUSE_SWIFT, "a dry run tells the menu the pause is verified",
+     "applied.map { $0.committed && $0.ok }", "applied.map { $0.ok }", "full"),
+    ("swift", QUICK_PAUSE_SWIFT, "a menu click no longer wakes the daemon",
+     "        notify_post(notificationName)", "        _ = notificationName", "full"),
+    ("swift", GATE_SWIFT, "gate: the app left in front counts as in use after you walk away",
+     "        if context.presence == .present, app.signer.isVouched,\n",
+     "        if app.signer.isVouched,\n", "full"),
+    ("swift", GATE_SWIFT, "gate: unsigned code earns background access by being opened once",
+     "        guard frontmost.isVouched else { return }", "", "full"),
+    # (Incoming connections are pf's alone: "gate: connections from the
+    # internet are let in by pf", below. Gate.decide no longer sees them.)
+    ("swift", GATE_CONTROLLER_SWIFT, "gate: unknown idle time opens the gate",
+     "            idleSeconds: idle ?? .infinity,\n            attention:",
+     "            idleSeconds: idle ?? 0,\n            attention:", "full"),
+    ("swift", PFRULESET_SWIFT, "gate: connections from the internet are let in by pf",
+     '                "block drop in log quick all",\n', "", "full"),
+    ("swift", PFRULESET_SWIFT, "gate: closing cuts open downloads and calls",
+     '"pass out log quick from any to <\\(gateTable)> keep state"',
+     '"pass out log quick from any to <\\(gateTable)> no state"', "full"),
+    ("swift", CONTROL_SWIFT, "control: another user's session may drive the gate",
+     "        guard let user = consoleUser(), connection.effectiveUserIdentifier == user else { return false }",
+     "        guard consoleUser() != nil else { return false }", "full"),
+    ("swift", CONTROL_SWIFT, "control: with no pinned app, any caller is accepted",
+     '        listener.setConnectionCodeSigningRequirement(requirement ?? ControlChannel.refuseEveryone)',
+     '        if let requirement { listener.setConnectionCodeSigningRequirement(requirement) }', "full"),
+    ("swift", AWAY_SWIFT, "away: an unsigned parent vouches for its child",
+     "            guard let ancestorSigner = signer(ancestor), ancestorSigner.isVouched else { return false }",
+     "            guard let ancestorSigner = signer(ancestor) else { return false }", "full"),
+    ("swift", AWAY_SWIFT, "away: a flood of blocked packets costs a scan each",
+     "        guard !fresh.isEmpty, takeScanSlot(now) else { return [] }",
+     "        guard !fresh.isEmpty else { return [] }", "full"),
+    ("swift", CODE_IDENTITY_SWIFT, "pin: a bundle edited after signing is pinned anyway",
+     "            throw PfctlError(\"\\(path) fails its signature check (\\(validity)): modified since it was signed?\")",
+     "            return \"cdhash H\\\"0000000000000000000000000000000000000000\\\"\"", "full"),
+    ("swift", PFRULESET_SWIFT, "local rules pass only connection openers, so localhost replies drop",
+     '        "pass out quick \\(match) no state"', '        "pass out quick \\(match)"', "full"),
+
+    # --- the daily traffic report ---------------------------------------------
+    #
+    # The report reads pf's log, which now carries passes as well as drops.
+    # Mistaking one for the other would let the away gate act on traffic that
+    # already got through, or another anchor's drops.
+    ("swift", PFLOG_SWIFT, "pflog: a passed connection is taken for a blocked attempt",
+     "        guard action == .drop, direction == .outbound, opensConnection,",
+     "        guard direction == .outbound, opensConnection,", "full"),
+    ("swift", PFLOG_SWIFT, "pflog: another anchor's drops are ours to undo",
+     "              ruleset == PfRuleset.anchor else { return nil }",
+     "              true else { return nil }", "full"),
+    ("swift", PFLOG_SWIFT, "pflog: an unrecognised header layout is trusted",
+     "        guard bytes.count > 64, Int(bytes[0]) == pflogHeaderLength,",
+     "        guard bytes.count > 64,", "full"),
+    ("swift", PFRULESET_SWIFT, "gate: lookups to any resolver while open (DNS tunnel)",
+     '                "block drop out log quick proto { tcp, udp } from any to any port 53",\n', "", "full"),
+    ("swift", PFRULESET_SWIFT, "gate: refused incoming connections go unrecorded",
+     '                "block drop in log quick all",', '                "block drop in quick all",', "full"),
+    ("swift", AUDIT_REPORT_SWIFT, "report: unsigned software nobody started is only for information",
+     "                level: program.startedByUser ? .forInformation : .worthALook,",
+     "                level: .forInformation,", "full"),
+    ("swift", AUDIT_REPORT_SWIFT, "report: hidden folders are not odd places to run from",
+     '        return path.split(separator: "/").dropLast().contains { $0.hasPrefix(".") }',
+     "        return false", "full"),
+    ("swift", AUDIT_REPORT_SWIFT, "report: a program's name can start new lines",
+     "            if category == .control || category == .format",
+     "            if category == .format", "full"),
+    ("swift", AUDIT_REPORT_SWIFT, "report: any Apple program may look names up itself",
+     '            if program.kind == .apple && program.signedBy == "com.apple.mDNSResponder" { return nil }',
+     "            if program.kind == .apple { return nil }", "full"),
+    ("swift", AUDIT_REPORT_SWIFT, "report: port scans go unnoticed",
+     "            guard ports.count >= scanThreshold else { return nil }",
+     "            guard ports.count >= 1000 else { return nil }", "full"),
+    ("swift", AUDIT_REPORT_SWIFT, "report: delivered again every minute",
+     "        if let lastDelivered, lastDelivered >= day, lastDelivered < today { return nil }\n", "", "full"),
+    ("swift", TRAFFIC_SWIFT, "report: any text names a day (path traversal)",
+     "\n            && digits.allSatisfy { $0.allSatisfy { $0.isASCII && $0.isNumber } }", "", "full"),
+    ("swift", CONTROL_SWIFT, "report: the control channel passes any day on",
+     '        guard AuditReport.isDayName(day) else { return reply(nil, "Not a day: \\(day)") }\n', "", "full"),
+    ("swift", TRAFFIC_SWIFT, "report: a sleeping Mac counts as time on",
+     "            if elapsed > 0, elapsed < Self.longestTick {", "            if elapsed > 0 {", "full"),
+    ("swift", TRAFFIC_SWIFT, "report: the browsing history is world-readable",
+     "            try AtomicFile.write(text, to: Self.path(day: day.day, directory: directory), mode: 0o600)",
+     "            try AtomicFile.write(text, to: Self.path(day: day.day, directory: directory), mode: 0o644)", "full"),
+    ("swift", TRAFFIC_SWIFT, "report: a flood grows the queue without bound",
+     "        if pending.count < Self.capacity {", "        if true {", "full"),
+    ("swift", TRAFFIC_SWIFT, "report: every logged packet counts as a connection",
+     "        guard record.opensConnection else { return }\n", "", "full"),
+
+    # --- strict mode (closed even while you are here) -------------------------
+    ("swift", GATE_CONTROLLER_SWIFT, "strict: the gate opens while you are here anyway",
+     "        next.open = next.enabled && next.presence == .present && !next.strict",
+     "        next.open = next.enabled && next.presence == .present", "full"),
+    ("swift", GATE_SETTINGS_SWIFT, "strict: a settings file from before it reads as damaged",
+     "try keys.decodeIfPresent(Bool.self, forKey: .strictWhilePresent) ?? false",
+     "try keys.decode(Bool.self, forKey: .strictWhilePresent)", "full"),
+    ("swift", AWAY_SWIFT, "strict: helpers are judged as themselves, so Safari waits",
+     "        return Parties(app: app, process: process)", "        return Parties(process)", "full"),
+    ("swift", AWAY_SWIFT, "strict: a helper of a vanished app inherits nothing but is trusted",
+     "        guard let owner = responsible(pid), owner != pid, owner > 1,",
+     "        guard let owner = responsible(pid),", "full"),
+    ("swift", CONTROL_SWIFT, "strict: a stale app in front keeps its servers opening",
+     "        guard let latestFrontmost, now.timeIntervalSince(latestFrontmost.at) < UserState.staleAfterSeconds",
+     "        guard let latestFrontmost", "full"),
+
+    # --- the 2026-12-15 security review -----------------------------------------
+    #
+    # Each was found by an independent reviewer and confirmed before fixing.
+    ("swift", PFRULESET_SWIFT, "review: a trusted network opens everything (rule without direction)",
+     '            "pass in quick from <\\(lanTable)> no state",', '            "pass quick from <\\(lanTable)> no state",', "full"),
+    ("swift", PFRULESET_SWIFT, "review: DHCP to any server is a tunnel",
+     "to { 255.255.255.255, \\(dhcpServers) } port 67 no state", "to any port 67 no state", "full"),
+    ("swift", PFRULESET_SWIFT, "review: link-local neighbours may connect in",
+     '            "pass out quick inet6 to fe80::/10 keep state",',
+     '            "pass quick inet6 from fe80::/10 to any no state",', "full"),
+    ("swift", SOCKETS_SWIFT, "review: a socket bound to anywhere vouches for any packet",
+     "                && entry.remoteAddress == remoteAddress && entry.remotePort == remotePort",
+     "                && (entry.remoteAddress == nil || entry.remoteAddress == remoteAddress)", "full"),
+    ("swift", SOCKETS_SWIFT, "review: a shared port names one of its holders",
+     "        return pids.count == 1 ? pids.first : nil", "        return pids.first", "full"),
+    ("swift", AWAY_SWIFT, "review: a child of an app is judged as the app",
+     "              !ancestry(pid).contains(owner), let app = identify(owner) else {",
+     "              let app = identify(owner) else {", "full"),
+    ("swift", AWAY_SWIFT, "review: work started after you left counts as yours",
+     "            guard let started = startTime(pid), started < awaySince else {",
+     "            guard let started = startTime(pid), started < awaySince || true else {", "full"),
+    ("swift", AWAY_SWIFT, "review: a previous run's openings stay open",
+     "        lock.lock(); opened = [:]; lock.unlock()\n        load()\n",
+     "        lock.lock(); opened = [:]; lock.unlock()\n", "full"),
+    ("swift", GATE_CONTROLLER_SWIFT, "review: a locked screen needs the menu app to say so",
+     "            screenLocked: cachedSystemLock || (report.map",
+     "            screenLocked: (report.map", "full"),
+    ("swift", GATE_SWIFT, "review: unsigned code in front gets its servers in Strict",
+     "           app.signer.family == context.frontmost?.family {",
+     "           app.signer.family == context.frontmost?.family || true {", "full"),
+    ("swift", CONTROL_SWIFT, "review: with no pin, a program signed 'none' is accepted",
+     '    public static let refuseEveryone = "never"',
+     '    public static let refuseEveryone = #"identifier "none" and !anchor apple"#', "full"),
+    ("swift", CONTROL_SWIFT, "review: a standard account may turn protection off",
+     "        guard !weakens || who.isAdministrator else {",
+     "        guard !weakens || who.isAdministrator || true else {", "full"),
+    ("swift", CONTROL_SWIFT, "review: another account's session drives this one's gate",
+     "        guard who.atScreen else {", "        guard who.atScreen || true else {", "full"),
+    ("swift", CONTROL_SWIFT, "review: apps are learned behind a locked screen",
+     "            if inFront >= Self.learnAfterSeconds && usedWhileInFront && screenInUse {",
+     "            if inFront >= Self.learnAfterSeconds && usedWhileInFront {", "full"),
+    ("swift", CONTROL_SWIFT, "review: a moment in front teaches an app",
+     "            let usedWhileInFront = idle.map { $0 < inFront } ?? false",
+     "            let usedWhileInFront = true", "full"),
+    ("swift", ADMIN_SWIFT, "review: setup runs a bundle changed since the app opened",
+     '        if ! /usr/bin/codesign --verify --strict -R="$requirement" "$stage/Tidegate.app" 2>/dev/null; then',
+     "        if false; then", "full"),
+    ("swift", ADMIN_SWIFT, "review: root inherits the app's environment",
+     '        ["/usr/bin/env", "-i", "PATH=\\(safePath)", program] + arguments',
+     '        ["/usr/bin/env", "PATH=\\(safePath)", program] + arguments', "full"),
+    ("swift", AUDIT_REPORT_SWIFT, "review: script malware using Apple's tools gets no finding",
+     "            guard isGeneralTool(program), !program.startedByUser else { return nil }",
+     "            guard false else { return nil }", "full"),
+    ("swift", AUDIT_REPORT_SWIFT, "review: names may reverse text with bidi characters",
+     "            if category == .control || category == .format || category == .lineSeparator",
+     "            if category == .control || category == .lineSeparator", "full"),
+    ("swift", AUDIT_REPORT_SWIFT, "review: a future 'last delivered' silences reports",
+     "        if let lastDelivered, lastDelivered >= day, lastDelivered < today { return nil }",
+     "        if let lastDelivered, lastDelivered >= day { return nil }", "full"),
+    ("swift", AUDIT_REPORT_SWIFT, "review: a lost flood is only for information",
+     "                level: .worthALook, rule: \"incomplete\",",
+     "                level: .forInformation, rule: \"incomplete\",", "full"),
+    ("swift", TRAFFIC_SWIFT, "review: a wait is reported as a refusal",
+     "            if dropped.removeValue(forKey: flow) != nil { recorder.addWaited(at: item.time) }\n",
+     "", "full"),
+    ("swift", TRAFFIC_SWIFT, "review: one program's flood crowds out the day",
+     "        if owned < Self.maximumPerOwner && entries.count < Self.maximumEntries {",
+     "        if entries.count < Self.maximumEntries {", "full"),
+    ("swift", TRAFFIC_SWIFT, "review: 'you started it' carries over to background runs",
+     '        return program.key + (program.startedByUser ? " you" : " background")',
+     "        return program.key", "full"),
+    ("swift", PFLOG_SWIFT, "review: later fragments are read as connections",
+     "            guard fragmentOffset == 0 else { return nil }\n", "", "full"),
+
+    ("swift", PFRULESET_SWIFT, "per-connection: a rule lets any local address through",
+     "from \\(connection.localAddress) port", "from any port", "full"),
+    ("swift", PFRULESET_SWIFT, "per-connection: the sub-ruleset's log records are not ours",
+     "        ruleset == anchor || ruleset == awayAnchor", "        ruleset == anchor", "full"),
+    ("swift", AWAY_SWIFT, "per-connection: an allowed connection waits for the next expiry",
+     "            expire(now: now, force: true)   // keeps the cap, and loads the rules",
+     "            expire(now: now)", "full"),
+    ("swift", AWAY_SWIFT, "per-connection: a refused load is never tried again",
+     "        let mustLoad = force || stale || !gone.isEmpty", "        let mustLoad = force || !gone.isEmpty", "full"),
+    ("swift", AUDIT_REPORT_SWIFT, "everyday: a program is named once per finding",
+     "            if items.contains(where: { $0.subject == subject }) { continue }\n", "", "full"),
 
     # --- the read-only commands really are read-only -------------------------
     #
@@ -510,9 +763,11 @@ _TABLE = [
      "        blocked, soft, text = frozenset(), frozenset(), "
      "ruleset.build(policy, frozenset())", "full"),
     ("python", MAIN_PY, "rules: the preview applies what it prints",
-     "    enforcer = _make_enforcer(policy, paths, dry_run=True)\n"
+     "    enforcer = _make_enforcer(policy, paths, dry_run=True,\n"
+     "                              unknown_devices_on=unknown_devices_on)\n"
      "    moment = schedule.local_now(policy)",
-     "    enforcer = _make_enforcer(policy, paths, dry_run=False)\n"
+     "    enforcer = _make_enforcer(policy, paths, dry_run=False,\n"
+     "                              unknown_devices_on=unknown_devices_on)\n"
      "    enforcer.apply()\n    moment = schedule.local_now(policy)", "full"),
     # --- tampering with the live rules is noticed ---------------------------
     #

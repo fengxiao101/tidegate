@@ -13,6 +13,9 @@
 # pf at all on its next boot - Apple's anchors included.
 
 set -euo pipefail
+# Root: trust nothing from the caller's environment (docs/01 §22).
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+unset BASH_ENV ENV CDPATH
 
 COMMIT=0
 FORCE=0
@@ -46,7 +49,7 @@ while IFS='=' read -r key value; do
     case "$key" in
         LABEL|TRIAL_LABEL|WATCHDOG_LABEL)
             [[ "$value" =~ ^[A-Za-z0-9._-]+$ ]] || die "bad label from \`paths\`: $value" ;;
-        BINARY|POLICY|ANCHOR_FILE|PF_CONF|PLIST|LOG|TRIAL_DEADLINE|TRIAL_SCRIPT|TRIAL_PLIST|WATCHDOG_PLIST|LOCK_STATE|UNINSTALLER)
+        BINARY|POLICY|ANCHOR_FILE|PF_CONF|PLIST|LOG|TRIAL_DEADLINE|TRIAL_SCRIPT|TRIAL_PLIST|WATCHDOG_PLIST|LOCK_STATE|SERVICE_STATUS|QUICK_PAUSE|APP_REQUIREMENT|TRAFFIC_DIRECTORY|GATE_SETTINGS|KNOWN_APPS|UNINSTALLER)
             [[ "$value" == /* && "$value" != *..* ]] || die "bad path from \`paths\`: $value" ;;
         *) continue ;;
     esac
@@ -54,7 +57,7 @@ while IFS='=' read -r key value; do
 done < <("$BINARY_SOURCE" paths)
 for key in BINARY POLICY ANCHOR_FILE PF_CONF PLIST LABEL LOG TRIAL_DEADLINE \
            TRIAL_SCRIPT TRIAL_PLIST TRIAL_LABEL WATCHDOG_PLIST WATCHDOG_LABEL \
-           LOCK_STATE UNINSTALLER; do
+           LOCK_STATE SERVICE_STATUS QUICK_PAUSE APP_REQUIREMENT UNINSTALLER; do
     # ${!key}: the value of the variable NAMED by $key (bash indirection).
     [[ -n "${!key:-}" ]] || die "\`$BINARY_SOURCE paths\` did not report $key; pass a matching --binary"
 done
@@ -121,7 +124,11 @@ esac
 # this cannot process (not UTF-8, say) used to stop the uninstall at step 4,
 # after the jobs were deleted and the rules flushed, with the anchor file
 # still referenced. Now it stops here, with the machine as it was.
-CANDIDATE="$(mktemp -t pf.conf.tidegate)"
+# Not `mktemp -t`: as root under `do shell script` or sudo, $TMPDIR can be
+# the user's own /var/folders/.../T, where they could swap this file before
+# it is installed as /etc/pf.conf. /private/tmp is sticky: theirs to read, not
+# to replace.
+CANDIDATE="$(mktemp /private/tmp/pf.conf.tidegate.XXXXXX)"
 trap 'rm -f "$CANDIDATE"' EXIT
 "$BINARY_SOURCE" pfconf remove "$PF_CONF" > "$CANDIDATE" \
     || die "cannot work out $PF_CONF without our lines; nothing has been changed"
@@ -174,7 +181,19 @@ echo "5. now the anchor file is safe to delete"
 run rm -f "$ANCHOR_FILE"
 
 echo "6. removing the programs themselves"
-run rm -f "$BINARY" "$UNINSTALLER"
+run rm -f "$BINARY" "$UNINSTALLER" "$SERVICE_STATUS" "$QUICK_PAUSE" "$APP_REQUIREMENT"
+# The recorded traffic is a browsing history, and the gate's settings and
+# the apps it learned are about the people here: they leave with the
+# program. Optional keys: a binary from before them does not name them.
+case "${TRAFFIC_DIRECTORY:-}" in
+    /var/db/tidegate/traffic) run rm -rf "$TRAFFIC_DIRECTORY" ;;
+    "") ;;
+    *) echo "  not removing unexpected traffic path: $TRAFFIC_DIRECTORY" >&2 ;;
+esac
+run rm -f /etc/newsyslog.d/tidegate.conf   # the log's rotation (install.sh)
+for gate_file in "${GATE_SETTINGS:-}" "${KNOWN_APPS:-}"; do
+    if [[ -n "$gate_file" ]]; then run rm -f "$gate_file"; fi
+done
 
 # No `pfctl -X`: releasing pf's enable reference needs the token `pfctl -E`
 # printed, and that token died at the last reboot. pf stays enabled with none
@@ -187,7 +206,8 @@ echo ""
 echo "Left in place on purpose:"
 echo "  $POLICY                your schedule"
 echo "  $(dirname "$LOCK_STATE")/          the unlock history and the emergency count"
-echo "  $LOG          what the daemon did"
+echo "  $LOG          what the daemon did (root-only: it names servers"
+echo "                                 the gate opened or refused)"
 echo "  $PF_CONF.tidegate-backup.*   copies of pf.conf from each change"
 echo "The history is kept so that reinstalling does not refill the emergency"
 echo "allowance - an uninstall that erased it would be the quietest bypass in"

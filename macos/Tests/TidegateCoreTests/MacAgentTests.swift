@@ -150,6 +150,69 @@ final class MacAgentTests: XCTestCase {
         XCTAssertEqual(try subject.mode(at: mondayOnePM), .allow)
     }
 
+    func testAQuickPauseCanOnlyMakeTheDecisionStricter() throws {
+        let pfctl = FakePfctl()
+        let subject = try agent(pfctl)
+
+        let paused = try subject.apply(
+            at: mondayOnePM,
+            commit: false,
+            quickPause: true,
+            requestNote: "Quick pause"
+        )
+        XCTAssertEqual(paused.mode, .blockAll)
+        XCTAssertTrue(paused.quickPauseApplied)
+        XCTAssertTrue(paused.ruleset.contains("block drop out quick all"))
+        XCTAssertTrue(paused.ruleset.contains("to 192.168.0.0/16"),
+                      "a voluntary pause should leave the local network alone")
+
+        let alreadyScheduled = try subject.apply(
+            at: mondayTenAM,
+            commit: false,
+            quickPause: true
+        )
+        XCTAssertEqual(alreadyScheduled.mode, .blockAll,
+                       "a user-writable request must never weaken the schedule")
+        XCTAssertFalse(alreadyScheduled.quickPauseApplied, "the schedule owns this block")
+        XCTAssertFalse(alreadyScheduled.ruleset.contains("to 192.168.0.0/16"),
+                       "a scheduled block keeps the stricter rules")
+    }
+
+    /// doctor used to judge a quick pause's block against the bare schedule,
+    /// call it "something else loaded these rules", and exit 1.
+    func testDoctorAcceptsTheBlockAQuickPauseLoaded() throws {
+        let pfctl = FakePfctl()
+        let subject = try agent(pfctl)
+        _ = try subject.apply(at: mondayOnePM, commit: true, quickPause: true)
+
+        func verdict(quickPause: Bool) -> Outcome? {
+            subject.checks(at: mondayOnePM, quickPause: quickPause)
+                .first { $0.name == MacAgent.scheduleCheckName }?.outcome
+        }
+        XCTAssertEqual(verdict(quickPause: true), .pass)
+        XCTAssertEqual(verdict(quickPause: false), .fail,
+                       "without the pause, a block at an open hour is still suspicious")
+    }
+
+    /// docs/08 §1: the self-control features stay, and a block they decide
+    /// is stricter than the gate, so it wins; the gate never weakens it.
+    func testStrictestWinsScheduleThenPauseThenGate() throws {
+        let subject = try agent(FakePfctl())
+
+        let gateOnly = try subject.apply(at: mondayOnePM, commit: false, gate: true)
+        XCTAssertTrue(gateOnly.gateApplied)
+        XCTAssertTrue(gateOnly.ruleset.contains("<tidegate_open>"))
+
+        let paused = try subject.apply(at: mondayOnePM, commit: false, quickPause: true, gate: true)
+        XCTAssertFalse(paused.gateApplied)
+        XCTAssertTrue(paused.quickPauseApplied, "going offline now beats the gate")
+
+        let scheduled = try subject.apply(at: mondayTenAM, commit: false, gate: true)
+        XCTAssertFalse(scheduled.gateApplied, "a scheduled block beats the gate")
+        XCTAssertEqual(scheduled.mode, .blockAll)
+        XCTAssertFalse(scheduled.ruleset.contains("<tidegate_open>"))
+    }
+
     func testWindowScopeIsRespected() throws {
         // The window names only `laptop`, so the phone is never blocked by it.
         let phone = try agent(FakePfctl(), client: "phone")

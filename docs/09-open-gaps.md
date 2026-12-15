@@ -1,0 +1,168 @@
+# Open gaps
+
+Every known gap that is **not fixed**, in one place, so none is forgotten
+between sessions. Each was checked against the code on 2026-12-14.
+
+How to read it:
+- **Status:** *open* (unfixed), *needs VM* (cannot be known without root, so
+  measure first), *accepted* (a deliberate limit, documented as `BYPASS:`)
+  or *by design*.
+- **Plan:** when it is dealt with. "L3" means the "smart away" gate proposed
+  on 2026-12-14 (below).
+- When a gap is fixed, delete its row and say so in the CHANGELOG.
+
+## The security review of 2026-12-15
+
+Four independent reviewers read the code (root daemon and gate; control
+channel and installers; the daily report and the app; the router box), and
+each finding was checked before it was fixed. **Fixed, with tests and
+mutations** (details in the CHANGELOG):
+
+- **Critical: a trusted network opened everything.** The trusted-network
+  rule had no direction, so "from the local network" matched this Mac's own
+  packets: any program could reach anywhere, both ways, unlogged.
+- **The "no app paired" requirement could be met** by any program ad-hoc
+  signed with the identifier `none`.
+- **Root scripts inherited the app's environment** (PATH, BASH_ENV), and Set
+  Up ran scripts from the bundle in `/Applications`, which any admin user's
+  process can replace while the password prompt waits.
+- **DHCP was a two-way UDP channel** to any server, and link-local
+  neighbours on café Wi-Fi could reach every listening service.
+- **A packet could borrow a trusted app's identity** by sharing its port with
+  a listening or unconnected socket; a script run inside Terminal counted as
+  Terminal; work started after you left counted as yours.
+- **Apps were learned as "yours" from a moment in front**, even behind a
+  locked screen; a standard account could turn protection off; an account
+  in the background (fast user switching) could still drive the gate.
+- **The log and the learned-apps file were readable by every account**, and
+  addresses opened by a previous run stayed open with no expiry.
+- **The report missed script malware using Apple's tools**, could be blinded
+  by one program filling its cap, reported every on-demand opening as a
+  refusal, and let names reverse text or close their own quotes.
+- **The router box** (see its section): memory exhaustion from slow
+  requests ending in procd giving up, unlimited ledger writes, and an unlock
+  wait served before the block began.
+
+What the review found that is **not fixed** is in the tables below as G13
+onwards, A7 onwards and S5.
+
+Closed later the same day: **G9**, an address opened for a trusted app was
+open to every program for 10 minutes, so malware could make Safari visit
+its server and then use the opening. Each allowed connection now gets its
+own rule (this Mac's address and port, the server's address and port).
+
+## Mac: control, install and app
+
+Closed on 2026-12-14 (see the CHANGELOG):
+- **M1:** anyone could lift a quick pause. Control now runs over
+  authenticated XPC; no user-writable request file remains.
+- **M3:** no On/Off in the menu.
+- **M4:** a locked screen was not seen.
+- **M5:** calls were not counted as presence.
+- **M6:** a dead daemon left the gate closed.
+- **M9:** a second account could not use the menu.
+
+| # | Gap | Severity | Status | Plan |
+|---|---|---|---|---|
+| M2 | **Set Up runs scripts from the app as root.** Narrowed again on 2026-12-15:<br>• root copies the bundle to a root-only folder and checks the copy is exactly the running app (its code hash) before running anything from it (`AdminCommand.swift`);<br>• root commands start with `env -i` and a fixed PATH;<br>• Pair pins the running app's own code hash, not whatever sits at a path.<br>A program that rewrites the app *before you open it* still wins: the running app is then the rewritten one | Medium | narrowed | `SMAppService` from a Developer ID–signed app, when sharing |
+| M7 | **Ad-hoc signed.** The admin prompt says "Apple could not verify this app"; sharing needs a Developer ID and notarization | Low for own use | open | Decide when sharing |
+| M8 | No Open at Login, no plain-language Diagnostics, no end-of-pause notification; VoiceOver unverified | Low | open | After the VM run |
+| M10 | **Every rebuild or update changes the app's code hash**, so the daemon stops listening to it until it is paired again (the menu offers "Pair", one password) | Low | by design while ad-hoc | A Developer ID makes the pin survive updates |
+| M11 | The screen-lock signal uses the lock screen's long-standing but undocumented notifications (`com.apple.screenIsLocked`) | Low | accepted | Idle time is the fallback if they ever stop |
+
+## Mac: the gate (built 2026-12-14, never run as root)
+
+Closed on 2026-12-14:
+- **G5:** lookups to any resolver; now restricted to the system's own
+  resolvers. *Reopened and fixed 2026-12-15:* the restriction held only
+  while the gate was closed. While you were present the open table passed
+  port 53 to anywhere. A port-53 block now comes before it, with a rule
+  order test and a mutation.
+- **G6:** background apps were blocked while away; level 3 gives them their
+  servers.
+
+| # | Gap | Severity | Status | Plan |
+|---|---|---|---|---|
+| G1 | **Never run as root.** Unmeasured:<br>• whether pf tables survive the 30 s anchor reload;<br>• anchor order against `com.apple`;<br>• how much of Apple's traffic `17.0.0.0/8` covers;<br>• whether open connections survive a close;<br>• localhost and AirDrop throughout | High | needs VM | `docs/08` §11 |
+| G2 | **Whether the root daemon can read the ARP table** (Local Network privacy hides it from a fresh process). The IPv6 fallback needs an EUI-64 router address | Medium | needs VM | Else the menu app reports the router |
+| G3 | **Machine-wide while you are present**: any program can connect, and malware can wait for you | High | by design (no per-app gate); closed by the opt-in Strict mode | Strict (`docs/08` §6.5) for those who accept its delay |
+| G4 | Malware playing silent audio, or holding a display assertion through a signed app, keeps the gate "present" | Medium | accepted (`BYPASS:`) | Level 3 still refuses unknown programs once away is detected another way (lock, display sleep) |
+| G7 | macOS's background-download helper (`nsurlsessiond`) is allowed while away, so any program can use it | Medium | accepted (`BYPASS:` in `Gate.swift`) | Blocking it would break app updates while away |
+| G8 | Lookups to the system's own resolvers still carry data out (they forward anything) | Low | accepted (`BYPASS:`) | n/a |
+| G10 | **Level 3's live path has never run:**<br>• **L3-a:** does root see every user's pending sockets?<br>• **L3-b:** pflog via BPF: does it attach, and how fast?<br>• **L3-c:** UDP (QUIC, calls): now matched exactly (port and server), so a socket that never called `connect()` is nobody's and is refused while closed; does QUIC then fall back to TCP quickly enough?<br>• the plain `log` rule's behaviour with and without `pflog0` | High | needs VM | `docs/08` §11 |
+| G13 | A Mac plugged straight into a modem whose DHCP server has a public address gets no lease: DHCP answers are accepted only from private and carrier-grade-NAT servers, since "any server" was a tunnel | Low | accepted (`GOTCHA:` in `PfRuleset.swift`) | Learn the actual server (`ipconfig getoption`) into a table |
+| G14 | **Apple's 17.0.0.0/8 is open to every program, on every port, always.** Apple hosts services there that an attacker can use (iCloud, CloudKit) | Medium | open (`BYPASS:`) | Let level 3 open Apple addresses for R6 programs instead; first measure in the VM which Apple daemons would then break |
+| G15 | **A socket handed to a trusted program counts as that program's**: malware starts a connection, then execs a vouched binary (an R6 essential, say) that inherits the socket. Ownership is read by pid from the kernel, which cannot tell | High | open (`BYPASS:` in `SocketScanner.swift`) | Network Extension, which sees the flow's audit token; or per-connection rules plus checking the process started before its socket |
+| G16 | Malware can still *use* a trusted app as a proxy: have Safari fetch a page with data in its address, or download a file. Inherent to letting apps you use connect | Medium | accepted | Strict narrows it while present; nothing closes it fully |
+| G17 | A signed malicious program can still be learned as "yours" if it stays in front for 5 s while you move the mouse | Low | narrowed | Ask on first use? (would add a prompt) |
+| G18 | With the menu app stopped, silent audio keeps the gate "present" (G4); the lock is now read by root itself, so locking still closes it | Medium | narrowed | Count attention only while the menu app reports |
+| G19 | Timers use the wall clock: a clock set back freezes slow reads, scans and expiry for the length of the step | Low | open | Monotonic time |
+| G20 | A trusted network is recognised by its router's hardware address only (docs/08 §7 said "and its name"): a device that copies that address can claim the trust | Medium | open | Add the network's name, as designed |
+| G21 | Incoming fragmented UDP replies (large DNS answers, some VPNs) are dropped: pf checks fragments against rules, not state, without `scrub ... reassemble` | Low | needs VM | Add reassembly if the VM shows breakage |
+| G12 | **Virtual machines and Docker on this Mac.** Their traffic arrives on a bridge interface (`bridge100`) and is NAT'd out. Incoming from the VM to the Mac is blocked unless the network is trusted (192.168/16), and while away its NAT'd traffic has no local owner, so it is refused | Medium | open (found 2026-12-15) | Measure in the VM host; likely pass `bridge*` as local plumbing |
+| G11 | **The XPC control channel has never run under launchd** (the Mach service registration, `.privileged` connection, pin, console-user check). It is tested in-process with a real code-signing check | High | needs VM | Same VM session |
+
+## Mac: engine and earlier phases
+
+| # | Gap | Severity | Status | Plan |
+|---|---|---|---|---|
+| E1 | **Audit fixes not re-run in the VM:**<br>• the localhost fix;<br>• Uninstall from the menu;<br>• setup's new checks (honest rollback, refusing an existing install, trial-fired check, pinning) | High | needs VM | Re-run `ops/vm-app-proof.sh` with the current build (it still drives the old quick-pause file and needs updating for XPC) |
+| E2 | The CLI VM proof (`ops/vm-proof.sh`: reboots, tampering, unlocks) has never run | Medium | needs VM | Roadmap |
+| E3 | `selftest` racing the daemon's tick can give a false NOT ENFORCED. Setup retries once; not fixed | Low | open | Nested anchor for the test (roadmap) |
+| E4 | A *replaced* anchor is not detected, only an emptied one | Low | open | Roadmap |
+| E7 | **The Mac's lock very likely lets an unlock's wait be served before its block starts**, as the box's did (B7): its transitions mirror the box's, and the box's fix lives outside the shared fixtures. A hidden engine feature, not in the app | Medium | open (found 2026-12-15) | Port the box's `restricted_at` rule to `LockKeeper`, with a shared fixture |
+| E5 | Root defeats the layer; the boot window before the first tick; the Login Items switch | n/a | accepted | Documented in `macos/README.md` |
+| E6 | Small parsing differences between the box and the Mac (duplicate keys, BOM, whitespace) | Low | accepted | Recorded in the roadmap |
+
+## Router box
+
+Closed on 2026-12-15 (security review; see the CHANGELOG):
+- **B6:** the status page could take the daemon down: slow or huge requests
+  held threads and memory (RSS 23 → 148 MB), and procd gave up after five
+  deaths, so the next block never started. Now a 10 s whole-request
+  deadline, a 16 KB header cap, 4 connections per address, and restarts
+  without limit (procd and systemd).
+- **B7:** an unlock's wait could be served before its block began. A request
+  is now refused unless something in its scope is blocked, and dropped when
+  that stops.
+- **B8:** `status.json` was readable by a DNS-rebinding page.
+- Page actions are paced to one a minute (a request/cancel loop wrote 1,334
+  ledger lines in 20 s), and counting emergencies no longer reads the whole
+  ledger into memory.
+
+| # | Gap | Severity | Status | Plan |
+|---|---|---|---|---|
+| B1 | **Devices the policy does not list are never blocked** by default, and a Private Wi-Fi Address takes a device off the block. `doctor` warns. Opt-in `run --block-unknown-devices --lan-interface` now drops them during windows for every client | High | opt-in fix, needs hardware (`BYPASS:` notes in `ruleset.py`) | Run it on the router with cable access; then consider making it the default |
+| B2 | With flow offloading on, connections opened before a window keep running. `doctor` warns; `run` now deletes a newly blocked client's conntrack entries (`conntrack -D`, if installed) at the block's start | Medium | fixed in code, needs hardware | Measure on the router that an offloaded stream ends |
+| B3 | Any LAN device can cancel someone's pending unlock request (it can only delay an unlock) | Low | accepted (`GOTCHA`) | n/a |
+| B9 | The ledger on flash still grows under a sustained button loop during a block: at most one line a minute (~100 KB/day). A cold count after each append re-parses it (~0.5 s CPU at 100k lines; memory constant) | Low | open | Incremental tail count |
+| B10 | A device with several LAN addresses can still fill the page's 16 slots (each dies in 10 s). Denies the page only, never enforcement | Low | accepted (`BYPASS:` in `ui.py`) | n/a |
+| B11 | A request scoped to several clients survives while any of them is blocked, so a short block on one can carry it into a longer block on another | Low | accepted (`BYPASS:` in `lock.py`) | n/a |
+| B5 | **Never run on real router hardware**; the new `tidegate.init` change is only syntax-checked | High | needs hardware | `docs/06` |
+
+## The "smart away" gate (level 3)
+
+Built on 2026-12-14. Its live path is gap G10 above.
+
+## The daily traffic report (built 2026-12-15, never run as root)
+
+| # | Gap | Severity | Status | Plan |
+|---|---|---|---|---|
+| A1 | **Never run live.** Unmeasured:<br>• that pflog's header carries `action`, the anchor name and `dir` where xnu's source says (records with another layout are ignored, so a mismatch means an empty report and level 3 hearing nothing);<br>• CPU and pflog volume when every connection is logged;<br>• how often a program has gone before the one-second scan | High | needs VM | `docs/08` §11 |
+| A2 | **The morning notification is untested**: it needs the user's permission, and an ad-hoc signed app may be refused. The report stays in the menu either way | Medium | needs VM | Same VM session |
+| A3 | Names looked up through encrypted DNS (Private Relay, a browser's DoH) are not seen; connections to those servers still are, by address | Low | accepted | n/a |
+| A4 | Connections are counted, not sized: no bytes per program | Low | open | Add `nettop`-style counters if wanted |
+| A5 | The AI paragraph can still be wrong. It is labelled, sits above the computed findings, and never sets the headline; once given evidence lists it mixed ports between findings, so it is given only sentences | Low | accepted | n/a |
+| A7 | Chrome's own resolver and other apps that ask name servers themselves appear in the report (for information) | Low | accepted | n/a |
+| A8 | Inbound attempts from Tailscale peers (100.64.0.0/10) or on-link global IPv6 addresses count as "the internet" in the report, so they could look like a port scan | Low | open | Classify CGNAT and on-link prefixes as local |
+| A9 | The evidence for "a general tool connected" names the tool, not the script or parent that ran it | Low | open | Record the parent process |
+
+## Strict mode (built 2026-12-15, never run as root)
+
+| # | Gap | Severity | Status | Plan |
+|---|---|---|---|---|
+| S1 | **Never run live.** Unmeasured: the real delay per new server in Safari and Chrome; QUIC and calls (UDP), whose first packets are dropped and retried on their own timers, may wait longer than a second | High | needs VM | `docs/08` §11 |
+| S2 | Which app is "responsible" for a helper comes from `responsibility_get_pid_responsible_for_pid`, which is not public API. If it ever goes, helpers are judged as themselves and Safari's pages wait (fails closed). A test fails first | Medium | accepted (`GOTCHA:` in `SocketScanner.swift`) | Network Extension, if ever adopted, names the app directly |
+| S3 | Right after switching apps, the new app's first server waits until the menu app reports the switch (it reports on every switch) | Low | needs VM | Measure; the menu could report faster |
+| S6 | **Per-connection rules have never been loaded into pf**: that a nested anchor's rules survive the main anchor's 30-second reload (the daemon reloads them after each one anyway), how long a reload takes, and the delay per new connection in Strict | High | needs VM | `docs/08` §11 |
+| S5 | A signed program can make itself frontmost for an instant, with no window, and get its servers in Strict. Unsigned code can no longer do this (it needs a signature or to have been started by you) | Medium | accepted (`BYPASS:` in `Gate.swift`) | n/a |

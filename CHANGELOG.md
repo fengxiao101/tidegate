@@ -4,6 +4,176 @@ Versions follow [semantic versioning](https://semver.org). Before 1.0, any
 release may change the policy format or the install layout; each such change
 will be listed here.
 
+## Unreleased
+
+### Direction
+
+- **Tidegate is becoming an on-demand internet gate for security**: on
+  means the Mac's internet is closed until something you are doing needs
+  it; off means normal internet. Design and phases:
+  [`docs/08-on-demand-gate.md`](docs/08-on-demand-gate.md). The
+  self-control features (schedules, locked sessions, unlock wait, the box)
+  stay in the engine, tested, and are hidden from the app.
+
+### Added
+
+- **The gate while you are away ("level 3")** (built and tested, never run
+  as root):
+  - pf logs each blocked connection;
+  - the daemon finds the owning program in the kernel's socket tables;
+  - apps you use, work you started and macOS essentials get just that
+    server, for 10 minutes;
+  - unknown programs are refused and counted in the menu.
+- **Authenticated control:** the menu talks to the daemon over XPC, and the
+  daemon accepts only the exact app Set Up pinned (its code hash, checked
+  strictly) and only the user at the screen.
+  - The user-writable request file is gone.
+  - The menu offers Turn On/Off, Trust this network and Pair.
+  - It reports a locked screen, display sleep, and microphone or camera in
+    use.
+- `tidegatectl pin-app`, `pause`, and `gate away` (a test switch that can
+  only make the gate stricter).
+- **Strict, an optional setting** under the main switch (built and tested,
+  never run as root): the gate stays closed even while you are at the Mac
+  and opens each server on demand for the app in front, work you started,
+  apps you use and macOS essentials. It warns first that it may cause
+  delays (about a second on each new server). Helpers such as Safari's
+  WebKit process now count as the app they work for, which also lets
+  Safari sync while you are away. `tidegatectl gate strict on|off`.
+- **A daily traffic report** (built and tested, never run as root):
+  - pf logs every connection the gate decides, one record each;
+  - the daemon names each connection's program and keeps the day, root
+    only, for 14 days;
+  - fixed rules pick out what is worth a look: unsigned software online,
+    programs the gate stopped, programs asking name servers themselves,
+    unusual ports, new programs, port scans;
+  - a simple and a technical version, each with an AI summary written on
+    the Mac by Apple's on-device model, which only rewords the findings;
+  - a notification each morning, a "Daily report" row in the menu, and
+    `tidegatectl report`.
+- **The on-demand gate's core** (built and tested, never run as root):
+  - a decision engine for who gets a connection, shared with the future
+    per-app gate;
+  - presence and attention sensing, so a film, call or music counts as
+    using the Mac;
+  - a pf gate that opens on your first input, before the click, and closes
+    when you are away, without cutting open connections;
+  - incoming connections blocked;
+  - the local network open only on networks you trust;
+  - `tidegatectl presence` and `tidegatectl gate`.
+
+- **A menu bar app** (`macos/ops/build-app.sh` builds and signs
+  `Tidegate.app`): one-password **Set Up** that installs the service,
+  proves a block with `selftest`, and removes everything again if the proof
+  fails; one-click pause and resume; **Uninstall**. It shows a state only
+  once the root service confirms it, and says "Not responding" rather than
+  guess.
+- `ops/vm-app-proof.sh`: proves the app's pause, resume and timed pause in a
+  VM, network checks included.
+
+### Security (found by a four-reviewer review on 2026-12-15; docs/09 has the list)
+
+- **Critical: trusting a network opened it completely.** The trusted-network
+  rule had no direction, so it matched this Mac's own packets: any program
+  reached anywhere, both ways, and nothing was logged. Every gate rule now
+  has a direction.
+- **With no app paired, a program signed with the identifier `none` was
+  accepted** by the control channel. The daemon no longer listens unpaired,
+  and the fallback requirement is `never`.
+- **Root commands from the app ran with its environment, and Set Up ran
+  scripts from the bundle in `/Applications`.** Root now starts from an
+  empty environment and runs a root-only copy checked against the running
+  app's code hash; Pair pins the running app itself.
+- **The control channel trusted too much:** standard accounts could turn
+  protection off and read the traffic history, a background account (fast
+  user switching) could keep driving the gate, and an app was learned as
+  "yours" from a moment in front, even behind a locked screen.
+- **The gate let programs borrow trust:** a packet sent from a port a
+  trusted app also held counted as that app's; a script run inside Terminal
+  counted as Terminal; work started after you left counted as yours; DHCP
+  was a two-way channel to any server; link-local neighbours could connect
+  in; addresses opened by a crashed run stayed open.
+- **The screen lock is read by root itself**, so stopping the menu app
+  cannot hide it.
+- **The daily report** now flags Apple's general tools (curl, nc, osascript)
+  reaching the internet on their own, can no longer be blinded by one
+  program's flood, counts on-demand openings as waits rather than
+  refusals, and strips characters that reverse text or close quotes.
+- **The daemon log is root-only and rotated**; the learned-apps file is
+  root-only; uninstall removes both, with the gate's settings.
+- **Packet reading:** a 512 KB kernel buffer instead of 4 KB, kernel drops
+  counted as "not recorded", and IP fragments no longer read as connections.
+- **One rule per connection, not per address.** While the gate is closed,
+  an allowed connection gets its own short-lived pf rule naming its exact
+  addresses and ports; another program trying the same server gets
+  nothing. Before, the whole address opened for every program for 10
+  minutes, so malware could have a trusted app visit its server and then
+  use the opening. In Strict, each new connection now waits about a second.
+- **The daily report's simple version was rewritten for people with no
+  technical background**: a one-line verdict, each program once in plain
+  words, then what was blocked and what is good to know. Its AI summary is
+  given the plain sentences and labelled as AI that can make mistakes.
+- **Box: the status page can no longer take the daemon down.** A request
+  has 10 seconds in total to arrive and at most 16 KB of headers; one
+  address may hold 4 of the 16 connections. 16 oversized requests had taken
+  the daemon from 23 MB to 148 MB, enough for a small router's OOM killer.
+- **Box: the service restarts for ever** (`respawn 3600 5 0` on OpenWrt,
+  `StartLimitIntervalSec=0` under systemd). procd used to give up after
+  five deaths, freezing the rules so the next block never started.
+- **Box: an unlock's wait only counts during a block.** Requesting at 21:44
+  and confirming at 22:03 used to lift a 22:00 block having waited through
+  none of it.
+- **Box:** page actions are paced to one a minute (a loop wrote 1,334 ledger
+  lines in 20 s); counting emergencies is constant-memory and cached;
+  `status.json` refuses a foreign Host (DNS rebinding); atomic writes use a
+  unique temp name and fsync.
+
+### Fixed (found by the first root run in a VM, by a four-part audit, and by the gap register)
+
+- **While you were at the Mac, programs could look names up through any
+  name server**, not only the system's own, despite the design saying
+  "always". The gate's open table passed port 53 to anywhere; a block for
+  it now comes first.
+- A test helper read a command's output only after the command exited, so
+  output longer than a pipe holds hung the test. It now reads as it runs.
+
+- **Any program running as you could switch protection off**, by writing
+  the quick-pause file in your home folder. Control now runs over
+  authenticated XPC, and the state is root's.
+- **The gate:**
+  - name lookups could go to any resolver (now only the system's own);
+  - a locked screen counted as present for 5 minutes;
+  - a call counted only if it held the display awake;
+  - a dead daemon left the gate closed (the watchdog now holds it open,
+    incoming still blocked).
+- **The router box:**
+  - opt-in blocking of devices the policy does not list;
+  - open connections ended when a block starts;
+  - the status page binds the LAN address automatically.
+
+- **Localhost broke during any block**: `pass` rules matched only a
+  connection's first packet, so replies (which on loopback also go out) were
+  dropped. Every always-allowed rule now passes every packet.
+- **The installer could hand a system folder to the user**: it ran
+  `install -d -o user` as root inside the user's home, following a planted
+  symlink. Removed; the app creates its own folder.
+- A home folder with a space in its path broke the install halfway.
+- A menu click did not wake the service at all (the notification observer
+  needed a run loop the daemon never ran); a flood of notifications could
+  queue thousands of ticks; a schedule boundary or pause end inside a slow
+  tick, or across sleep, could be applied up to 30 s late.
+- The service could hang on a request file replaced by a named pipe or a
+  stalled network mount; an unreadable request now keeps the last good one.
+- `doctor` reported a quick pause as tampering, and `apply --commit` and
+  `selftest` silently lifted one.
+- The menu could say "paused" while a schedule was actually enforcing,
+  "Not set up" over an existing install, and trusted a clock set back.
+- Setup's rollback could claim "removed" when the uninstaller had refused,
+  and could report success after its self-destruct had already fired.
+- A crash-left temporary file could block all of root's later writes; a
+  broken pipe to `pfctl` could kill the service; `check-all.sh` could pass a
+  build that failed.
+
 ## 0.1.0 — 2026-12-11
 
 The first public release: a router box (Layer 0) and a Mac agent (Layer 1)

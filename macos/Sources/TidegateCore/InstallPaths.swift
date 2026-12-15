@@ -47,6 +47,22 @@ public enum InstallPaths {
 
     public static let lockState = "/var/db/tidegate/lock.json"
     public static let ledger = "/var/db/tidegate/audit.jsonl"
+    /// Read by the menu bar app. Root writes it after an enforcement tick;
+    /// world-readable because it contains state, not secrets.
+    public static let serviceStatus = "/var/db/tidegate/status.json"
+    /// The on-demand gate's on/off and trusted networks. Root writes it.
+    public static let gateSettings = "/var/db/tidegate/gate.json"
+    /// Apps the user has brought to the front, which may sync while away.
+    public static let knownApps = "/var/db/tidegate/known-apps.json"
+    /// One file a day of recorded traffic, for the daily report
+    /// (TrafficRecord.swift). Root only: it is a browsing history.
+    public static let trafficDirectory = "/var/db/tidegate/traffic"
+    /// The menu's quick pause, kept by root now (it was a file in the
+    /// user's home that any of their programs could write: docs/09, M1).
+    public static let quickPause = "/var/db/tidegate/quick-pause.json"
+    /// The installed app's code-signing requirement, pinned by setup. Only
+    /// an app meeting it may use the control channel (Control.swift).
+    public static let appRequirement = "/etc/tidegate/app-requirement"
     /// The policy the daemon loaded, copied when it starts. Committed
     /// commands refuse a /etc/tidegate/policy.json that differs from it
     /// (CommandFlags.editedPolicyRefusal).
@@ -56,11 +72,21 @@ public enum InstallPaths {
     /// passes. Read from there rather than kept a second time, so the two
     /// cannot disagree. nil when not installed.
     public static func installedClient(plist: String = InstallPaths.plist) -> String? {
+        installedArgument("--client", plist: plist)
+    }
+
+    /// The pause file, as the installed daemon was told. Commands that load
+    /// rules by hand read it too, or they would drop a pause.
+    public static func installedQuickPause(plist: String = InstallPaths.plist) -> String? {
+        installedArgument("--quick-pause", plist: plist)
+    }
+
+    private static func installedArgument(_ name: String, plist: String) -> String? {
         guard let data = FileManager.default.contents(atPath: plist),
               let root = try? PropertyListSerialization.propertyList(from: data, format: nil)
                 as? [String: Any],
               let arguments = root["ProgramArguments"] as? [String],
-              let flag = arguments.firstIndex(of: "--client"),
+              let flag = arguments.firstIndex(of: name),
               flag + 1 < arguments.count else { return nil }
         return arguments[flag + 1]
     }
@@ -98,6 +124,12 @@ public enum InstallPaths {
         ("WATCHDOG_LABEL", watchdogLabel),
         ("LOCK_STATE", lockState),
         ("LEDGER", ledger),
+        ("SERVICE_STATUS", serviceStatus),
+        ("QUICK_PAUSE", quickPause),
+        ("APP_REQUIREMENT", appRequirement),
+        ("TRAFFIC_DIRECTORY", trafficDirectory),
+        ("GATE_SETTINGS", gateSettings),
+        ("KNOWN_APPS", knownApps),
         ("STAGING", staging),
         ("TRIAL_DEADLINE", trialDeadline),
         ("TRIAL_SCRIPT", trialScript),

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from . import audit, dns, ruleset, schedule
+from .conntrack import Conntrack
 from .lock import Instant, Lock
 from .errors import EnforcementError
 from .nft import Nft
@@ -37,6 +38,8 @@ class Result:
     #: rather than silently folded into `blocked`, so "nothing blocked"
     #: can't mean two different things.
     granted: frozenset[str] = frozenset()
+    #: Devices the policy does not list are dropped too (opt-in).
+    unknown_blocked: bool = False
 
     @property
     def ok(self) -> bool:
@@ -54,6 +57,8 @@ class Result:
         parts = []
         if self.blocked:
             parts.append(f"blocked: {', '.join(sorted(self.blocked))}")
+        if self.unknown_blocked:
+            parts.append("blocked: devices not in the policy")
         if self.soft:
             parts.append(f"soft: {', '.join(sorted(self.soft))}")
         return "; ".join(parts)
@@ -68,6 +73,8 @@ class Enforcer:
         dns_writer: dns.BlocklistWriter | None = None,
         lock: Lock | None = None,
         log: audit.AuditLog | None = None,
+        conntrack: Conntrack | None = None,
+        unknown_devices_on: str | None = None,
     ) -> None:
         self.policy = policy
         self.nft = nft if nft is not None else Nft()
@@ -86,6 +93,15 @@ class Enforcer:
         #: is worth an audit line, and whether an empty kernel means tampering
         #: or just "we have not applied anything yet".
         self._applied_text: str | None = None
+        #: Ends a client's open connections when its block starts (B2 in
+        #: docs/09). Optional: tests and previews run without it.
+        self.conntrack = conntrack
+        #: The LAN interface for `--block-unknown-devices`, or None when off.
+        self.unknown_devices_on = unknown_devices_on
+        #: Clients the last loaded ruleset blocked. Against this, "newly
+        #: blocked" means a block that started this tick. Empty at startup, so
+        #: a restart mid-window ends connections again, which is harmless.
+        self._blocked_before: frozenset[str] = frozenset()
 
     def desired(
         self, moment: datetime, *, granted: frozenset[str] = frozenset()
@@ -97,7 +113,17 @@ class Enforcer:
         """
         blocked = schedule.blocked_now(self.policy, moment, granted)
         soft = schedule.clients_in_mode(self.policy, moment, Mode.SOFT) - granted
-        return blocked, soft, ruleset.build(self.policy, blocked)
+        text = ruleset.build(self.policy, blocked,
+                             unknown_devices_on=self._unknown_devices_now(moment, granted))
+        return blocked, soft, text
+
+    def _unknown_devices_now(self, moment: datetime, granted: frozenset[str]) -> str | None:
+        """The LAN interface if strangers are to be dropped at `moment`."""
+        if self.unknown_devices_on is None:
+            return None
+        if not schedule.unknown_devices_blocked(self.policy, moment, granted):
+            return None
+        return self.unknown_devices_on
 
     def _enforcement_was_removed(self) -> bool:
         """Did our table vanish between the last apply and this one?
@@ -144,6 +170,7 @@ class Enforcer:
             return self._fail_closed(moment, blocked, soft, reason=str(exc))
 
         self._applied_text = text
+        self._end_connections_of_newly_blocked(blocked)
         if removed:
             # Loud, because this is the one event the owner cannot infer from
             # anything else: the rules are back, so nothing looks wrong now.
@@ -168,7 +195,9 @@ class Enforcer:
         if self.dns_writer is not None:
             try:
                 self.dns_writer.write(self.policy, active=bool(soft))
-            except (OSError, EnforcementError) as exc:
+            # ValueError covers UnicodeDecodeError from a damaged file, which
+            # once escaped apply() after the rules had already loaded.
+            except (OSError, ValueError, EnforcementError) as exc:
                 # Includes "wrote the file but couldn't reload dnsmasq": soft
                 # mode is not in effect, so say so loudly.
                 logger.warning("DNS blocklist not in effect: %s", exc)
@@ -180,6 +209,7 @@ class Enforcer:
             ruleset_text=text,
             changed=changed,
             granted=granted,
+            unknown_blocked=self._unknown_devices_now(moment, granted) is not None,
         )
 
     def _tick_lock(self, moment: datetime) -> frozenset[str]:
@@ -215,7 +245,7 @@ class Enforcer:
         reason: str,
     ) -> Result:
         logger.error("could not apply rules (%s) — blocking every client", reason)
-        panic_text = ruleset.build_panic(self.policy)
+        panic_text = self._panic_text()
         # Recorded on the way in, not on every tick of the same failure: a
         # line every 30 seconds is flash wear on a router and buries the
         # events that matter. And before the attempt: if loading the panic
@@ -229,6 +259,7 @@ class Enforcer:
             # than validating it, and apply reports its own errors anyway.
             self.nft.apply(panic_text)
             self._applied_text = panic_text
+            self._end_connections_of_newly_blocked(frozenset(self.policy.client_keys()))
         except EnforcementError as exc:
             # Both attempts failed, so we don't know what's loaded. Say so
             # rather than return a Result that implies anything is enforced.
@@ -244,7 +275,35 @@ class Enforcer:
             ruleset_text=panic_text,
             changed=True,
             panicked_with=reason,
+            unknown_blocked=self.unknown_devices_on is not None,
         )
+
+    def _panic_text(self) -> str:
+        """Block every named client, or, if the policy can't even produce
+        that, every routed packet. The same bug that broke the normal rules
+        can break build_panic, which shares their code."""
+        try:
+            # Strangers too, if the owner opted in: the failure that brought
+            # us here may be the one that would have told us a window is on.
+            return ruleset.build_panic(self.policy, unknown_devices_on=self.unknown_devices_on)
+        except Exception as exc:
+            logger.error("could not build the panic rules either (%s) — "
+                         "dropping all forwarded traffic", exc)
+            return ruleset.DROP_EVERYTHING
+
+    def _end_connections_of_newly_blocked(self, blocked: frozenset[str]) -> None:
+        """Once per block start, never per tick: ending connections every 30
+        seconds would gain nothing. Called only after the drop is loaded, or
+        a connection could reopen before the rule lands."""
+        newly_blocked = blocked - self._blocked_before
+        self._blocked_before = blocked
+        if self.conntrack is None or not newly_blocked:
+            return
+        try:
+            self.conntrack.end_connections(self.policy, newly_blocked)
+        # Anything: this is best effort, and the drop is already loaded.
+        except Exception as exc:
+            logger.warning("open connections not ended at block start: %s", exc)
 
     def clear(self, *, now: datetime | None = None, force: bool = False) -> None:
         """Remove all enforcement. Manual recovery, not a scheduled action.
@@ -276,6 +335,8 @@ class Enforcer:
 
         self.nft.delete_table()
         self._applied_text = None
+        # Nothing is blocked now, so the next block is a start again.
+        self._blocked_before = frozenset()
         self._record(
             audit.ENFORCEMENT_CLEARED,
             moment,

@@ -9,9 +9,14 @@ import PackageDescription
 let package = Package(
     name: "Tidegate",
     platforms: [.macOS(.v14)],
+    products: [
+        .executable(name: "tidegatectl", targets: ["tidegatectl"]),
+        .executable(name: "TidegateMenuBar", targets: ["TidegateMenuBar"]),
+    ],
     targets: [
         .target(name: "TidegateCore"),
         .executableTarget(name: "tidegatectl", dependencies: ["TidegateCore"]),
+        .executableTarget(name: "TidegateMenuBar", dependencies: ["TidegateCore"]),
         .testTarget(
             name: "TidegateCoreTests",
             dependencies: ["TidegateCore"]

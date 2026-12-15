@@ -11,6 +11,7 @@
 // Directories count too, and for the same reason: whoever can write the
 // directory can replace the file inside it, or plant one that isn't there yet.
 
+import Darwin
 import Foundation
 
 public struct FileTrust {
@@ -30,8 +31,9 @@ public struct FileTrust {
         // Symlinks are resolved first: a link's own mode is irrelevant, the
         // target's is what an attacker would be rewriting. /etc is a symlink
         // to /private/etc on macOS, so this is the common case, not an edge.
-        let resolved = (path as NSString).resolvingSymlinksInPath
-        var url = URL(fileURLWithPath: resolved).standardizedFileURL
+        // GOTCHA: NSString's resolvingSymlinksInPath strips "/private" again
+        // and so checked the /etc link, never /private/etc; realpath(3) does not.
+        var url = URL(fileURLWithPath: realPath(path)).standardizedFileURL
         var found: [Problem] = []
         while true {
             if let problem = problem(at: url.path) { found.append(problem) }
@@ -40,6 +42,22 @@ public struct FileTrust {
             url = parent
         }
         return found
+    }
+
+    /// realpath(3) of the deepest part of `path` that exists, with the rest
+    /// (a file not created yet) appended unchanged.
+    static func realPath(_ path: String) -> String {
+        var existing = URL(fileURLWithPath: path).standardizedFileURL
+        var missing: [String] = []
+        while existing.path != "/" {
+            if let resolved = realpath(existing.path, nil) {
+                defer { free(resolved) }
+                return ([String(cString: resolved)] + missing.reversed()).joined(separator: "/")
+            }
+            missing.append(existing.lastPathComponent)
+            existing.deleteLastPathComponent()
+        }
+        return "/" + missing.reversed().joined(separator: "/")
     }
 
     private static func problem(at path: String) -> Problem? {

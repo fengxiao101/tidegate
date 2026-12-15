@@ -1,7 +1,15 @@
-# Layer 1 — the macOS agent
+# Layer 1 — the macOS blocking engine
 
-Blocks the Mac it runs on, using `pf`, driven by the same policy file the
-Tidegate box uses.
+This directory is the engine under Tidegate's planned menu bar app. It blocks
+the Mac it runs on using the firewall built into macOS. The command-line tool
+is currently how developers exercise and verify that engine; it is not the
+intended user experience.
+
+The finished product should behave like a small utility such as Caffeine:
+one obvious **Pause Internet / Resume Internet** control, with schedules and
+locked sessions available only when wanted. The product flow and the boundary
+between the app and this privileged service are in
+[`docs/07-menu-bar-app.md`](../docs/07-menu-bar-app.md).
 
 Stronger than the iOS layer (root packet filter, no user-revocable
 entitlement) and weaker than the box (anyone with root here can remove the
@@ -9,13 +17,15 @@ rules). Its one real advantage over the box: **the enforcer and the blocked
 machine are the same computer**, so it can prove the rules stop packets
 instead of only reporting what it intended.
 
-**Before installing this anywhere, read `docs/03-installing-safely.md`.** It
+**Before installing this developer preview anywhere, read
+`docs/03-installing-safely.md`.** It
 covers the throwaway VM to try it in first, the recovery card to print, and
 the one decision that determines whether any of this has teeth (whether the
 person being blocked holds root).
 
 ```
 Sources/TidegateCore/   policy, schedule, pf rules, probes — no I/O but pfctl
+Sources/TidegateMenuBar/ native SwiftUI menu bar app
 Sources/tidegatectl/    the CLI and the daemon loop
 Tests/                  `swift test`, incl. the shared conformance fixtures
 ops/                    plists, install.sh, uninstall.sh, the trial job
@@ -28,6 +38,62 @@ cd macos && swift build
 .build/debug/tidegatectl validate --policy ../shared/example-policy.json
 ```
 
+Build and open the menu bar app:
+
+```bash
+ops/build-app.sh
+open .build/Tidegate.app
+```
+
+Until the service is installed, it shows **Not set up** and a **Set Up
+Tidegate** button. That button asks for an administrator password once and
+runs `ops/app-setup.sh` as root: install with a 15-minute `--trial` armed,
+`selftest --commit` to prove a block stops packets, then keep the install or
+uninstall it again. `ops/app-setup.sh --dry-run`
+prints the plan without root.
+
+Once installed, the app writes only a quick-pause request, wakes the daemon
+with a Darwin notification, and waits for the daemon's root-owned status file
+before showing **Internet paused**. If no confirmation arrives within 10 s, or
+the status goes 90 s without an update, the menu says **Not responding**
+rather than guessing. Quick pause keeps localhost and private-network
+destinations available; scheduled and locked blocks retain the stricter
+existing rules.
+
+The on-demand gate ([docs/08](../docs/08-on-demand-gate.md)), built on pf.
+It is built and tested but has never run as root:
+- `tidegatectl presence` shows what the gate sees: idle time, attention
+  (video, calls, audio) and the verdict. Read-only, no root.
+- The menu's **Turn On Tidegate**, **Trust** and **Pair** talk to the daemon
+  over XPC. The daemon accepts only the exact app Set Up pinned, and only
+  the user at the screen.
+- **From the command line (root):**
+  - `sudo tidegatectl gate on|off|trust|untrust|status --commit`;
+  - `tidegatectl pause on [MINUTES] | off`;
+  - `tidegatectl pin-app /Applications/Tidegate.app` after a rebuild;
+  - `gate strict on|off`: closed even while you are here, each new server
+    opened on demand (about a second's delay each; docs/08 §6.5);
+  - `gate away MINUTES`, a test switch that only makes the gate stricter.
+
+  Each is a dry run unless `--commit`.
+- **While you are here** the gate is open. It opens within 0.1 s of your
+  first input.
+- **While you are away**, the daemon hears each blocked connection on
+  `pflog0`, finds the program in the kernel's socket tables, and opens just
+  that server for apps you use, work you started and macOS essentials.
+  Unknown programs are refused. Open connections are never cut.
+- **The daily report** ([docs/08 §13](../docs/08-on-demand-gate.md)): pf
+  logs every connection; the daemon names each one's program and keeps the
+  day in `/var/db/tidegate/traffic/` (root only, 14 days). The menu shows it
+  and notifies each morning. From the command line:
+  `sudo tidegatectl report [simple|technical|json] [yyyy-MM-dd]`.
+
+Debug builds can draw every menu state, and the report window, to PNGs,
+since most of them need a root service to reach:
+`swift run TidegateMenuBar --snapshot /tmp/menus`.
+`swift run TidegateMenuBar --narrate-sample` prints the on-device AI's
+summaries of a sample day.
+
 | Command | What it does |
 |---|---|
 | `validate` | Check the policy and show what it means |
@@ -36,6 +102,7 @@ cd macos && swift build
 | `apply` | Load them. **Dry run unless `--commit`** |
 | `doctor` | Are the rules right, is pf on, will they be evaluated, and do they match what the schedule wants now? Without root it exits 3, "inconclusive" |
 | `probe` | Can this machine reach the internet? |
+| `report` | The daily traffic report, simple, technical or JSON (root) |
 | `selftest` | **Prove** packets stop. `--commit` needs root and briefly cuts the network |
 | `run` | Scheduler loop for launchd. Refuses to start without `--commit` or `--dry-run` |
 | `unlock` | The commitment layer: `status`, `request`, `confirm`, `cancel`, `emergency` |
@@ -244,6 +311,20 @@ Note that a plain LaunchDaemon still appears in System Settings → Login Items
 step further away, not gone.
 
 ## Known gaps
+
+- **The menu bar app ran as root once, in a VM (2026-12-14).** Set Up, pause,
+  resume and a timed pause worked there. Localhost failed, which is now fixed
+  in code; the fix, Uninstall and setup's new checks are not yet re-run in
+  the VM (`ops/vm-app-proof.sh`).
+- **Any process running as the user can lift a quick pause.** The request file
+  is the user's, so writing `"paused": false` or deleting it ends the pause.
+  That was fine for a self-control pause that can only add a block. It is not
+  fine for the gate's "off": `docs/08` §7 replaces the file with an
+  authenticated XPC channel (phase G1).
+- **Set Up runs a script from inside the app bundle as root.** If the bundle
+  sits in a folder the user can write, another program running as that user
+  could edit the script before the click. Fine for a self-built app; a shared
+  release should register the daemon from a signed bundle (`SMAppService`).
 
 - **Soft (domain) mode is not enforceable here.** pf matches addresses, not
   names. `rules --mode soft` says so in the file rather than emitting rules

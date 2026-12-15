@@ -1,0 +1,161 @@
+#!/bin/bash
+#
+# vm-app-proof.sh — proves the app's engine inside a throwaway macOS VM after
+# Set Up has run there: the quick pause, the on-demand gate, level 3
+# (while away, work you started still connects; unknown programs do not),
+# and the daily report that records it all.
+#
+#   sudo "<shared folder>/vm-app-proof.sh"        # in the VM's Terminal
+#
+# Root because the quick pause and the gate are root's now (docs/09, M1):
+# it drives them through `tidegatectl`, as the menu does over XPC. Keep the
+# Tidegate menu app running: it tells the daemon Terminal is in front, which
+# is what makes this script's own downloads "work you started".
+#
+# Covers docs/09 E1, G1 (part), G10, A1 (part). Writes its log, and copies the service
+# logs, beside itself.
+#
+# WATCH OUT: cuts this VM's internet for a few minutes. Refuses to run on real
+# hardware. Recovery: sudo /usr/local/libexec/tidegatectl pause off --commit;
+# sudo /usr/local/libexec/tidegatectl gate off --commit.
+
+set -uo pipefail   # not -e: a failed check is reported and the run goes on
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+LOG="$HERE/vm-app-proof.log"
+touch "$LOG" 2>/dev/null || LOG=/var/tmp/tidegate-app-proof.log
+CTL=/usr/local/libexec/tidegatectl
+STATUS=/var/db/tidegate/status.json
+LOCAL_PORT=8765        # any free port; only this script listens on it
+TIMED_SECONDS=60       # long enough to probe inside, short enough to wait out
+PUBLIC_IP=1.1.1.1      # by address, so a DNS answer cannot mask a block
+PUBLIC_HOST=www.apple.com
+PROBE_URL=https://example.com
+JOB=app.tidegate.prooftest   # a launchd job: how malware runs, not from you
+
+[[ "$(sysctl -n kern.hv_vmm_present 2>/dev/null)" == 1 ]] \
+    || { echo "refusing: this is not a virtual machine" >&2; exit 2; }
+[[ $EUID -eq 0 ]] || { echo "run it with sudo" >&2; exit 2; }
+[[ -x "$CTL" && -r "$STATUS" ]] || { echo "Tidegate is not set up here: run Set Up in the app first" >&2; exit 2; }
+
+: > "$LOG"
+FAILED=0
+say()  { printf '%s  %s\n' "$(date -u +%T)" "$*" | tee -a "$LOG"; }
+pass() { say "PASS  $*"; }
+fail() { say "FAIL  $*"; FAILED=$((FAILED + 1)); }
+expect() { local what="$1"; shift; if "$@" >/dev/null 2>&1; then pass "$what"; else fail "$what"; fi; }
+refuse() { local what="$1"; shift; if "$@" >/dev/null 2>&1; then fail "$what"; else pass "$what"; fi; }
+
+field() { plutil -extract "$1" raw -o - "$STATUS" 2>/dev/null; }
+public_ip()    { curl -s --max-time 5 -o /dev/null "http://$PUBLIC_IP"; }
+public_name()  { curl -s --max-time 5 -o /dev/null "https://$PUBLIC_HOST"; }
+localhost_up() { curl -s --max-time 3 "http://127.0.0.1:$LOCAL_PORT" | grep -q ok; }
+gateway()      { route -n get default 2>/dev/null | awk '/gateway/ {print $2}'; }
+lan_up()       { ping -c 1 -t 3 "$(gateway)"; }
+has_address()  { [[ -n "$(ipconfig getifaddr en0)" ]]; }
+
+wait_for() {   # wait_for "plutil-path" value seconds: prints seconds taken
+    local key="$1" value="$2" limit="${3:-10}" start=$SECONDS
+    while (( SECONDS - start <= limit )); do
+        [[ "$(field "$key")" == "$value" ]] && { echo $((SECONDS - start)); return 0; }
+        sleep 0.2
+    done
+    return 1
+}
+
+# A tiny localhost server, standing in for a developer's dev server; it
+# accepts many connections (perl), unlike a one-shot nc.
+perl -MIO::Socket::INET -e '
+  my $s = IO::Socket::INET->new(LocalAddr=>"127.0.0.1:'"$LOCAL_PORT"'", Listen=>5, ReuseAddr=>1) or die $!;
+  while (my $c = $s->accept) { print $c "HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok"; close $c }' &
+SERVER=$!
+cleanup() {
+    kill $SERVER 2>/dev/null
+    launchctl remove "$JOB" 2>/dev/null
+    "$CTL" pause off --commit >/dev/null 2>&1
+    "$CTL" gate away 0 --commit >/dev/null 2>&1
+    "$CTL" gate off --commit >/dev/null 2>&1
+}
+trap cleanup EXIT
+sleep 1
+
+say "== 0. before: macOS $(sw_vers -productVersion), phase=$(field phase)"
+expect "public internet reachable before the test" public_ip
+expect "localhost server reachable before the test" localhost_up
+
+say "== 1. quick pause"
+"$CTL" pause on --commit >/dev/null
+took="$(wait_for phase quick_pause)" && pass "pause confirmed in ${took}s" || fail "pause confirmed within 10 s"
+refuse "public internet by address is blocked" public_ip
+refuse "public internet by name is blocked" public_name
+expect "localhost server still reachable (the no-state fix)" localhost_up
+expect "local network gateway still answers" lan_up
+expect "the Mac kept its address" has_address
+"$CTL" pause off --commit >/dev/null
+wait_for phase available >/dev/null && pass "resume confirmed" || fail "resume confirmed"
+expect "public internet reachable again" public_ip
+
+say "== 2. timed pause, $TIMED_SECONDS s"
+"$CTL" pause on 1 --commit >/dev/null
+ends=$(( $(date +%s) + TIMED_SECONDS ))
+wait_for phase quick_pause >/dev/null && pass "timed pause confirmed" || fail "timed pause confirmed"
+if wait_for phase available $((TIMED_SECONDS + 15)) >/dev/null; then
+    late=$(( $(date +%s) - ends ))
+    (( late <= 2 )) && pass "ended ${late}s after its deadline" || fail "ended ${late}s after its deadline"
+else
+    fail "timed pause did not end"
+fi
+
+say "== 3. the gate, while you are here"
+"$CTL" gate on --commit >/dev/null
+wait_for phase gate 15 >/dev/null && pass "gate rules loaded" || fail "gate rules loaded"
+wait_for gate.open true 5 >/dev/null && pass "open while present" || fail "open while present"
+expect "public internet reachable while present (no first-click delay)" public_ip
+expect "localhost reachable with the gate on" localhost_up
+
+say "== 4. level 3: away"
+"$CTL" gate away 5 --commit >/dev/null
+wait_for gate.open false 10 >/dev/null && pass "closed once away" || fail "closed once away"
+expect "localhost still reachable while away" localhost_up
+start=$SECONDS
+if curl -s --max-time 15 -o /dev/null "$PROBE_URL"; then
+    pass "a download you started from Terminal still connects while away ($((SECONDS - start)) s)"
+else
+    fail "a download you started from Terminal still connects while away"
+fi
+# The same download, started by launchd rather than by you: how a
+# LaunchAgent — the usual malware foothold — would run it.
+rm -f /var/tmp/tidegate-prooftest.out
+launchctl submit -l "$JOB" -o /var/tmp/tidegate-prooftest.out -- \
+    /usr/bin/curl -s --max-time 12 -o /dev/null -w '%{http_code}' "$PROBE_URL"
+sleep 15
+launchctl remove "$JOB" 2>/dev/null
+result="$(cat /var/tmp/tidegate-prooftest.out 2>/dev/null)"
+[[ "$result" == "000" || -z "$result" ]] \
+    && pass "the same download from a launchd job is refused (got '${result:-nothing}')" \
+    || fail "the same download from a launchd job is refused (got HTTP $result)"
+grep -q "GATE  away: opened" /var/log/tidegate.log && pass "the daemon logged an opening" || fail "the daemon logged an opening"
+grep -q "GATE  away: refused" /var/log/tidegate.log && pass "the daemon logged a refusal" || fail "the daemon logged a refusal"
+
+say "== 5. back"
+"$CTL" gate away 0 --commit >/dev/null
+wait_for gate.open true 10 >/dev/null && pass "open again when you are back" || fail "open again when you are back"
+expect "public internet reachable again" public_ip
+
+say "== 6. the daily report (docs/08 §13)"
+# The daemon saves the day every 60 s, so wait for curl's connections to land.
+TODAY="$(date +%Y-%m-%d)"
+REPORT="$(dirname "$LOG")/report-$TODAY.txt"
+for _ in $(seq 1 14); do
+    "$CTL" report technical "$TODAY" >"$REPORT" 2>/dev/null && grep -q '"curl"' "$REPORT" && break
+    sleep 5
+done
+grep -q '"curl"' "$REPORT" && pass "the report names curl as a program that connected"     || fail "the report names curl as a program that connected"
+grep -Eq 'Outbound: [0-9]+ allowed, [1-9][0-9]* refused' "$REPORT" && pass "the report counts refused connections"     || fail "the report counts refused connections"
+grep -q "NOT SEEN:" "$REPORT" && pass "the report says what it cannot see"     || fail "the report says what it cannot see"
+say "   technical report saved: $REPORT"
+
+cp /var/log/tidegate-setup.log /var/log/tidegate.log "$(dirname "$LOG")/" 2>/dev/null \
+    || say "   could not copy the service logs beside $LOG"
+say "== $([[ $FAILED -eq 0 ]] && echo "PROVEN" || echo "$FAILED FAILED"). Log: $LOG"
+exit $(( FAILED > 0 ))

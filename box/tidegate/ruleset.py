@@ -24,6 +24,8 @@
 
 from __future__ import annotations
 
+import re
+
 from .errors import EnforcementError
 from .policy import Policy, Selector, is_safe_key
 
@@ -44,6 +46,20 @@ _SOURCE_EXPRESSIONS = {
 
 #: Same split for destinations.
 _DESTINATION_EXPRESSIONS = {4: "ip daddr", 6: "ip6 daddr"}
+
+
+#: Marks the unknown-device drop, so doctor can tell from the live table that
+#: `run --block-unknown-devices` put it there.
+UNKNOWN_DEVICES_COMMENT = "tidegate: devices the policy does not list"
+
+#: A Linux interface name: at most 15 characters (IFNAMSIZ is 16 with the
+#: terminating NUL). Narrower than the kernel allows, because the name is
+#: written into nft text inside quotes.
+_INTERFACE_NAME = re.compile(r"\A[A-Za-z0-9_.-]{1,15}\Z")
+
+
+def is_safe_interface(name: str) -> bool:
+    return bool(_INTERFACE_NAME.match(name))
 
 
 def _rules_from_groups(groups: dict[str, list[str]], verdict: str) -> list[str]:
@@ -78,16 +94,62 @@ def _group_by_expression(
     return groups
 
 
+def _source_rules(selectors: list[Selector], verdict: str) -> list[str]:
+    pairs = [
+        (_SOURCE_EXPRESSIONS[(selector.kind, selector.family)], selector.value)
+        for selector in selectors
+    ]
+    return _rules_from_groups(_group_by_expression(pairs), verdict)
+
+
 # BYPASS: a client known only by an IPv4 address gets an `ip saddr` rule and
 # nothing for IPv6, so whatever it sends over IPv6 is not dropped. Devices use
 # IPv6 automatically when it is offered. A `mac` closes it (it is matched
 # below IP); Client.unmatched_family() is what `validate` and `doctor` warn on.
 def _drop_rules(selectors: list[Selector]) -> list[str]:
-    pairs: list[tuple[str, str]] = []
-    for selector in selectors:
-        expression = _SOURCE_EXPRESSIONS[(selector.kind, selector.family)]
-        pairs.append((expression, selector.value))
-    return _rules_from_groups(_group_by_expression(pairs), "drop")
+    return _source_rules(selectors, "drop")
+
+
+# The opt-in default-drop (`run --block-unknown-devices`). A "conntrack"
+# entry is the kernel's record of one connection; its "original" direction
+# is the side that opened it. The drop is narrow on purpose, because a
+# mistake here takes the whole household offline:
+#   - iifname LAN: only packets that came in from the LAN. The upstream
+#     router's packets, and replies from the internet, arrive on WAN.
+#   - oifname != LAN: only traffic leaving the LAN. Printer and file
+#     sharing between LAN devices is not ours to stop.
+#   - ct direction original: only connections a LAN device opened. Replies
+#     always pass, so naming the WAN by mistake cannot stop the internet
+#     answering anyone; it would block new inbound connections, no more.
+#   - traffic to the box itself (DHCP, DNS, this page) is `input`, never
+#     seen here.
+# Listed clients that are not blocked (an unlock freed them) are accepted
+# just before it; blocked ones were already dropped above.
+#
+# BYPASS: replies are never dropped, so a device the policy does not list
+# that has an inbound port forward (or opens one by UPnP) can be reached
+# through an outside relay. Needs preparation and a server elsewhere.
+# BYPASS: only the one interface is covered. A guest network or VPN on
+# another interface is not.
+# GOTCHA: a listed client freed by an unlock but known only by IPv4 has its
+# IPv6 traffic dropped here as unknown. Over-blocking, so accepted.
+def _unknown_device_rules(policy: Policy, blocked: frozenset[str], lan: str) -> list[str]:
+    if not is_safe_interface(lan):
+        raise EnforcementError(f"refusing to write an unsafe interface name into nft: {lan!r}")
+    freed = _selectors_for(policy, frozenset(policy.clients) - blocked)
+    drop = (f'iifname "{lan}" oifname != "{lan}" ct direction original drop '
+            f'comment "{UNKNOWN_DEVICES_COMMENT}"')
+    return [*_source_rules(freed, "accept"), drop]
+
+
+def unknown_devices_interface(live: str) -> str | None:
+    """The LAN interface of the unknown-device drop in a live ruleset, if
+    it is there. How doctor learns what `run` was started with."""
+    pattern = rf'iifname "([^"]+)"[^\n]*comment "{re.escape(UNKNOWN_DEVICES_COMMENT)}"'
+    found = re.search(pattern, live)
+    if found is None or not is_safe_interface(found.group(1)):
+        return None
+    return found.group(1)
 
 
 def _accept_rules(destinations: tuple) -> list[str]:
@@ -115,8 +177,9 @@ def _selectors_for(policy: Policy, client_keys: frozenset[str]) -> list[Selector
     return selectors
 
 
-def build(policy: Policy, blocked_client_keys: frozenset[str]) -> str:
-    """The complete ruleset to hand to `nft -f -`.
+def _document(chain_policy: str, body: list[str]) -> str:
+    """Our whole table, with `chain_policy` as the verdict for any packet the
+    body's rules don't decide.
 
     Always a full replacement rather than an incremental edit: the file is the
     desired state, so we can't drift from what we think is loaded.
@@ -135,11 +198,43 @@ def build(policy: Policy, blocked_client_keys: frozenset[str]) -> str:
         "",
         f"table {FAMILY} {TABLE} {{",
         "    chain forward {",
-        # policy accept: anything we don't explicitly drop keeps working. A
-        # default-drop chain would also cut every device we've never heard of,
-        # which is a different product.
-        "        type filter hook forward priority filter; policy accept;",
+        f"        type filter hook forward priority filter; policy {chain_policy};",
+        *body,
+        "    }",
+        "}",
+        "",
     ]
+    return "\n".join(lines)
+
+
+#: The fallback when even the panic ruleset can't be built: every routed
+#: packet dropped, named clients or not. Built from no input, so nothing in a
+#: policy can break it. Traffic to the box (`input`) is untouched.
+DROP_EVERYTHING = _document(
+    "drop", ["", "        # Fallback: the policy could not be turned into rules."]
+)
+
+
+def build(
+    policy: Policy,
+    blocked_client_keys: frozenset[str],
+    *,
+    unknown_devices_on: str | None = None,
+) -> str:
+    """The complete ruleset to hand to `nft -f -`.
+
+    `unknown_devices_on`: the LAN interface, when devices the policy does not
+    list are to be dropped too. The caller decides when (schedule.py).
+    """
+    # policy accept: anything we don't explicitly drop keeps working.
+    #
+    # BYPASS: so a device the policy doesn't name is never blocked, and that
+    # includes a named phone that picked a new random MAC, unless
+    # `unknown_devices_on` is given. doctor warns ("devices not in the policy
+    # are not blocked").
+    # TODO(phase-1): that option has never run on a real router. Prove it
+    # there, then consider making it the default.
+    lines: list[str] = []
 
     if policy.exempt_destinations:
         # BYPASS: reachable on every port, so any device there that reaches
@@ -159,15 +254,21 @@ def build(policy: Policy, blocked_client_keys: frozenset[str]) -> str:
     else:
         lines += ["", "        # No client is blocked right now."]
 
-    lines += ["    }", "}", ""]
-    return "\n".join(lines)
+    if unknown_devices_on is not None:
+        lines += ["", "        # Devices the policy does not list (--block-unknown-devices)."]
+        lines += [f"        {rule}" for rule in
+                  _unknown_device_rules(policy, blocked_client_keys, unknown_devices_on)]
+
+    return _document("accept", lines)
 
 
-def build_panic(policy: Policy) -> str:
-    """Block every client this policy knows about.
+def build_panic(policy: Policy, *, unknown_devices_on: str | None = None) -> str:
+    """Block every client this policy knows about, and with
+    `unknown_devices_on`, every device it doesn't.
 
     The fallback when a normal apply fails: we'd rather over-block loudly than
     under-block quietly (CLAUDE.md section 4). enforcer.py decides when to use
     it; recovery is `nft delete table inet tidegate`.
     """
-    return build(policy, frozenset(policy.client_keys()))
+    return build(policy, frozenset(policy.client_keys()),
+                 unknown_devices_on=unknown_devices_on)

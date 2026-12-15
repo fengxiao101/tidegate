@@ -54,6 +54,12 @@ public struct Applied: Sendable {
     /// A load is a full replacement, so this is the only moment the
     /// difference is visible — afterwards the anchor looks correct either way.
     public let tampered: String?
+    /// True only when the quick pause is what made this ruleset block. A
+    /// schedule that already blocks wins, and the menu must say so.
+    public let quickPauseApplied: Bool
+    /// The on-demand gate's rules are loaded (docs/08); whether it is open
+    /// right now is the GateController's business, not this ruleset's.
+    public let gateApplied: Bool
 
     init(
         mode: Mode,
@@ -63,7 +69,9 @@ public struct Applied: Sendable {
         notEnforcing: String? = nil,
         repaired: String? = nil,
         tampered: String? = nil,
-        unlockNote: String? = nil
+        unlockNote: String? = nil,
+        quickPauseApplied: Bool = false,
+        gateApplied: Bool = false
     ) {
         self.mode = mode
         self.ruleset = ruleset
@@ -73,6 +81,8 @@ public struct Applied: Sendable {
         self.repaired = repaired
         self.tampered = tampered
         self.unlockNote = unlockNote
+        self.quickPauseApplied = quickPauseApplied
+        self.gateApplied = gateApplied
     }
 
     public var ok: Bool { panickedWith == nil && notEnforcing == nil }
@@ -187,20 +197,51 @@ public struct MacAgent {
         PfRuleset.build(policy: policy, mode: try mode(at: instant))
     }
 
+    /// The one place that decides which rules should be loaded, so `apply`
+    /// and `doctor` cannot disagree. Strictest wins: a scheduled or locked
+    /// block, then a quick pause, then the gate, then nothing.
+    func intendedRules(
+        at instant: Date, quickPause: Bool, gate: Bool = false, requestNote: String? = nil
+    ) throws -> (mode: Mode, text: String, note: String?, quickPauseAddsBlock: Bool, gateApplies: Bool) {
+        let decision = try decision(at: instant)
+        let quickPauseAddsBlock = quickPause && decision.mode < .blockAll
+        let gateApplies = gate && !quickPauseAddsBlock && decision.mode < .blockAll
+        let mode: Mode = quickPauseAddsBlock ? .blockAll : decision.mode
+        let note = quickPauseAddsBlock ? requestNote : MacAgent.unlockNote(decision)
+        let text: String
+        if quickPauseAddsBlock {
+            text = PfRuleset.buildQuickPause(policy: policy, note: note)
+        } else if gateApplies {
+            text = PfRuleset.buildGate(policy: policy)
+        } else {
+            text = PfRuleset.build(policy: policy, mode: mode, note: note)
+        }
+        return (mode, text, note, quickPauseAddsBlock, gateApplies)
+    }
+
     /// Load the rules for right now. Fails closed: if the intended ruleset
     /// cannot be loaded we load the panic one instead and say so, rather than
     /// leaving whatever happened to be there.
-    public func apply(at instant: Date = Date(), commit: Bool) throws -> Applied {
-        let decision = try decision(at: instant)
-        let mode = decision.mode
-        let note = MacAgent.unlockNote(decision)
-        let text = PfRuleset.build(policy: policy, mode: mode, note: note)
+    public func apply(
+        at instant: Date = Date(),
+        commit: Bool,
+        quickPause: Bool = false,
+        gate: Bool = false,
+        requestNote: String? = nil
+    ) throws -> Applied {
+        let intended = try intendedRules(
+            at: instant, quickPause: quickPause, gate: gate, requestNote: requestNote
+        )
+        let (mode, text, note) = (intended.mode, intended.text, intended.note)
+        let quickPauseAddsBlock = intended.quickPauseAddsBlock
 
         guard commit else {
             // Still syntax-checked: a dry run that skipped the check would
             // prove nothing, and checking needs no privilege.
             try pfctl.check(text)
-            return Applied(mode: mode, ruleset: text, committed: false, unlockNote: note)
+            return Applied(mode: mode, ruleset: text, committed: false, unlockNote: note,
+                           quickPauseApplied: quickPauseAddsBlock,
+                           gateApplied: intended.gateApplies)
         }
 
         // Persist whatever the clocks forced on the lock (an expired grant, a
@@ -267,7 +308,9 @@ public struct MacAgent {
         return Applied(
             mode: mode, ruleset: loaded, committed: true,
             panickedWith: panickedWith, notEnforcing: notEnforcing, repaired: repaired,
-            tampered: tampered, unlockNote: note
+            tampered: tampered, unlockNote: note,
+            quickPauseApplied: quickPauseAddsBlock && panickedWith == nil,
+            gateApplied: intended.gateApplies && panickedWith == nil
         )
     }
 
@@ -407,7 +450,7 @@ public struct MacAgent {
     /// Is enforcement actually happening? Ordered cheapest-first, and every
     /// check that needs a privilege we lack reports `skip` rather than
     /// pretending to pass.
-    public func checks(at instant: Date = Date()) -> [AgentCheck] {
+    public func checks(at instant: Date = Date(), quickPause: Bool = false) -> [AgentCheck] {
         [
             checkPfctlPresent(),
             checkRulesetParses(at: instant),
@@ -416,7 +459,7 @@ public struct MacAgent {
             checkBootPersistence(),
             checkLiveReference(),
             checkNothingPassesFirst(),
-            checkRulesFollowSchedule(at: instant),
+            checkRulesFollowSchedule(at: instant, quickPause: quickPause),
             checkFileTrust(),
             checkWatchdog(),
             checkCommitmentLayer(),
@@ -535,18 +578,16 @@ public struct MacAgent {
     /// anchor referenced, but if nothing has applied the schedule since it
     /// changed — both jobs stopped, the rules frozen at an open hour — every
     /// one of them passes while the block never arrives. Needs root.
-    private func checkRulesFollowSchedule(at instant: Date) -> AgentCheck {
+    private func checkRulesFollowSchedule(at instant: Date, quickPause: Bool) -> AgentCheck {
         guard let live = try? pfctl.anchorRules() else {
             return AgentCheck(Self.scheduleCheckName, .skip, "needs root to read the live rules")
         }
-        guard let decision = try? decision(at: instant) else {
+        guard let wanted = try? intendedRules(at: instant, quickPause: quickPause) else {
             return AgentCheck(Self.scheduleCheckName, .fail, "could not work out what the schedule wants")
         }
-        let wanted = PfRuleset.build(
-            policy: policy, mode: decision.mode, note: MacAgent.unlockNote(decision))
         return MacAgent.scheduleVerdict(
-            wantsBlock: PfRuleset.blocks(wanted), isBlocking: PfRuleset.blocks(live),
-            mode: decision.mode)
+            wantsBlock: PfRuleset.blocks(wanted.text), isBlocking: PfRuleset.blocks(live),
+            mode: wanted.mode)
     }
 
     static let scheduleCheckName = "the loaded rules follow the schedule"

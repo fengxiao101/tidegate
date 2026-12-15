@@ -39,9 +39,26 @@ check() {
     fi
 }
 
+# Captured first: `! swift build | grep warning` passed a build that FAILED,
+# because under pipefail the negation also flipped the build's own error.
 no_swift_warnings() {
-    (cd macos && touch Sources/TidegateCore/*.swift Sources/tidegatectl/*.swift \
-        && ! swift build 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E "^/.*warning:")
+    local output
+    (cd macos && touch Sources/TidegateCore/*.swift Sources/TidegateMenuBar/*.swift \
+        Sources/tidegatectl/*.swift) || return 1
+    output="$(cd macos && swift build 2>&1)" || { printf '%s\n' "$output"; return 1; }
+    ! printf '%s\n' "$output" | sed 's/\x1b\[[0-9;]*m//g' | grep -E "^/.*warning:"
+}
+
+# The bundle a user would open: it builds, signs, and its packaged setup
+# script runs its dry run from inside it (no root, changes nothing).
+app_bundle_works() {
+    local app output
+    app="$(macos/ops/build-app.sh 2>&1 | tail -1)" || return 1
+    # Captured, not piped to `grep -q`: grep exits at the first match, the
+    # script then dies of SIGPIPE, and pipefail reports that as a failure.
+    output="$("$app/Contents/Resources/ops/app-setup.sh" --dry-run 2>&1)" \
+        || { printf '%s\n' "$output"; return 1; }
+    grep -q "^DRY RUN\. With root" <<< "$output"
 }
 
 # The standard library's runner, so nothing needs installing first.
@@ -51,6 +68,7 @@ if python3 -m pyflakes --version >/dev/null 2>&1; then
 fi
 check "mac: builds without warnings"         no_swift_warnings
 check "mac: unit and conformance tests"      bash -c "cd macos && swift test"
+check "mac: app bundle builds, setup dry-runs" app_bundle_works
 check "both: schedules agree (parity sweep)" python3 shared/conformance/parity_sweep.py
 check "both: malformed policies refused alike" python3 shared/conformance/parser_fuzz.py
 check "both: every mutation has its anchor"  python3 shared/conformance/mutation_check.py --anchors

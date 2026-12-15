@@ -45,6 +45,10 @@ def run(
         raise EnforcementError(f"{args[0]!r} not found: {exc}") from exc
     except subprocess.TimeoutExpired as exc:
         raise EnforcementError(f"{args[0]} timed out after {timeout}s") from exc
+    # Any other OSError too: fork fails with EAGAIN or ENOMEM on a box out of
+    # threads or memory, and callers only know to fail closed on ours.
+    except OSError as exc:
+        raise EnforcementError(f"could not start {args[0]}: {exc}") from exc
 
     if check and result.returncode != 0:
         raise EnforcementError(f"{' '.join(args)} failed: {describe(result)}")

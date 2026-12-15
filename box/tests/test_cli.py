@@ -404,6 +404,12 @@ class BlockingAsksTheScheduleNotJustTheTable(unittest.TestCase):
         self.assertEqual(self.blocking({**POLICY, "windows": []}), 1)
 
 
+#: Blocks every client around the clock, for tests that must not depend on
+#: when they run.
+ALL_DAY = {**POLICY, "windows": [{"name": "w", "mode": "block_all", "days": ["everyday"],
+                                  "start": "00:00", "end": "24:00"}]}
+
+
 class TheInstalledStateCannotBeReachedSideways(unittest.TestCase):
     """Ways round "a committed change takes the installed policy", found by
     the third adversarial review. Paths are patched to a scratch directory
@@ -451,9 +457,20 @@ class TheInstalledStateCannotBeReachedSideways(unittest.TestCase):
 
     def test_an_unedited_policy_still_commits(self):
         from tidegate.policy import last_good_path
+        # Blocked all day, so the request has a wait to serve whenever this runs.
+        self.policy.write_text(json.dumps(ALL_DAY))
         last_good_path(self.policy).write_text(self.policy.read_text())
         code, err = self.run_main("unlock", "request", "--commit")
         self.assertEqual(code, 0, err)
+
+    def test_a_request_with_nothing_blocked_is_refused(self):
+        # Its wait would be served before the block it then lifts.
+        from tidegate.policy import last_good_path
+        self.policy.write_text(json.dumps({**POLICY, "windows": []}))
+        last_good_path(self.policy).write_text(self.policy.read_text())
+        code, err = self.run_main("unlock", "request", "--commit")
+        self.assertEqual(code, 2)
+        self.assertIn("nothing this unlock would lift is blocked", err)
 
     def test_blocking_reads_the_last_good_copy_when_the_policy_is_damaged(self):
         from tidegate.policy import last_good_path
@@ -554,6 +571,51 @@ class VersionIsPrintable(unittest.TestCase):
             main(["--version"])
         self.assertEqual(done.exception.code, 0)
         self.assertEqual(out.getvalue().strip(), f"tidegate {tidegate.__version__}")
+
+
+
+class BlockingUnknownDevices(CommandLine):
+    """--block-unknown-devices is opt-in and needs the LAN named: guessing
+    the interface wrong is how a household gets cut off."""
+
+    def test_the_preview_shows_the_drop(self):
+        _, out, _ = self.run_cli("rules", "--mode", "block_all",
+                                 "--block-unknown-devices", "--lan-interface", "br-lan")
+        self.assertIn('iifname "br-lan" oifname != "br-lan" ct direction original drop', out)
+
+    def test_without_a_lan_interface_it_says_so_and_adds_nothing(self):
+        with self.assertLogs(level="ERROR") as logged:
+            _, out, _ = self.run_cli("rules", "--mode", "block_all", "--block-unknown-devices")
+        self.assertNotIn("iifname", out)
+        self.assertIn("--lan-interface", logged.output[0])
+
+    def test_an_unsafe_interface_name_is_refused_before_nft(self):
+        with self.assertLogs(level="ERROR"):
+            _, out, _ = self.run_cli("rules", "--mode", "block_all", "--block-unknown-devices",
+                                     "--lan-interface", 'br-lan" accept #')
+        self.assertNotIn("iifname", out)
+
+
+class TheStatusPageAddress(unittest.TestCase):
+    """B4: `--host auto` (the default) finds the LAN address when there is
+    exactly one answer, and says so out loud when it binds every interface."""
+
+    def resolve(self, found, host="auto"):
+        from tidegate import __main__ as cli
+        with mock.patch.object(cli.lan, "address", return_value=found):
+            return cli._resolve_host(host, lan_interface=None)
+
+    def test_the_lan_address_when_it_is_known(self):
+        with self.assertLogs(level="INFO"):
+            self.assertEqual(self.resolve("192.168.4.1"), "192.168.4.1")
+
+    def test_every_interface_otherwise_and_never_silently(self):
+        with self.assertLogs(level="WARNING") as logged:
+            self.assertEqual(self.resolve(None), "0.0.0.0")
+        self.assertIn("every interface", logged.output[0])
+
+    def test_an_explicit_host_is_left_alone(self):
+        self.assertEqual(self.resolve("192.168.4.1", host="10.0.0.1"), "10.0.0.1")
 
 
 if __name__ == "__main__":

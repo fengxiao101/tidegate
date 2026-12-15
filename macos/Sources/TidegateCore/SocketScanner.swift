@@ -1,0 +1,193 @@
+// SocketScanner — which process owns a connection, from the kernel's own
+// tables. This is what `lsof -i` does, through libproc: the kernel's
+// per-process list of open files, where every socket shows its protocol,
+// ports, addresses and TCP state.
+//
+// It is how the smart-away gate (docs/08, level 3) knows who is asking
+// without Apple's Network Extension: a connection pf dropped sits in
+// SYN_SENT, retrying, and its owner can be looked up.
+//
+// GOTCHA: an ordinary process sees only its own user's processes; root sees
+// all. The daemon is root. Whether root sees every process on macOS 27 is
+// VM-TEST (docs/09, L3-a).
+
+import Darwin
+import Foundation
+
+public struct SocketEntry: Hashable, Sendable {
+    public enum Transport: Sendable { case tcp, udp }
+
+    public let pid: pid_t
+    public let transport: Transport
+    public let localPort: Int
+    /// nil for an unconnected UDP socket, which has no single peer.
+    public let remoteAddress: String?
+    public let remotePort: Int
+    /// TCP only: true while the first packet has not been answered, which
+    /// is where a connection pf dropped waits.
+    public let connecting: Bool
+}
+
+public enum SocketScanner {
+    /// Every internet socket of every process we may inspect.
+    public static func all() -> [SocketEntry] {
+        allProcesses().flatMap(sockets(of:))
+    }
+
+    /// Who owns the socket a logged packet came from: the one process whose
+    /// socket has exactly this local port, transport, remote address and
+    /// remote port. nil if none, or if several processes share it.
+    ///
+    /// Exact on purpose (review, 2026-12-15): matching a listening socket or
+    /// an unconnected UDP socket "to anywhere" let malware send from a port a
+    /// trusted app also held (SO_REUSEPORT on 5353, or the same port on
+    /// another address) and be credited to that app. A UDP socket that never
+    /// called connect() is therefore never anyone's: its packets are refused
+    /// while the gate is closed (QUIC then falls back to TCP).
+    /// BYPASS: a socket handed to a trusted program (fd inheritance across
+    /// exec) is that program's (docs/09, G15).
+    public static func owner(
+        transport: SocketEntry.Transport, localPort: Int, remoteAddress: String, remotePort: Int,
+        in entries: [SocketEntry]? = nil
+    ) -> pid_t? {
+        let pids = Set((entries ?? all()).filter { entry in
+            entry.transport == transport && entry.localPort == localPort
+                && entry.remoteAddress == remoteAddress && entry.remotePort == remotePort
+        }.map(\.pid))
+        return pids.count == 1 ? pids.first : nil
+    }
+
+    public static func allProcesses() -> [pid_t] {
+        let count = proc_listallpids(nil, 0)
+        guard count > 0 else { return [] }
+        // Headroom: processes start between the two calls.
+        var pids = [pid_t](repeating: 0, count: Int(count) + 64)
+        let filled = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.stride))
+        guard filled > 0 else { return [] }
+        return Array(pids.prefix(Int(filled))).filter { $0 > 0 }
+    }
+
+    public static func sockets(of pid: pid_t) -> [SocketEntry] {
+        let size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+        guard size > 0 else { return [] }
+        let capacity = Int(size) / MemoryLayout<proc_fdinfo>.stride + 16
+        var descriptors = [proc_fdinfo](repeating: proc_fdinfo(), count: capacity)
+        let used = proc_pidinfo(
+            pid, PROC_PIDLISTFDS, 0, &descriptors, Int32(capacity * MemoryLayout<proc_fdinfo>.stride)
+        )
+        guard used > 0 else { return [] }
+        let listed = Int(used) / MemoryLayout<proc_fdinfo>.stride
+        return descriptors.prefix(listed)
+            .filter { $0.proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) }
+            .compactMap { entry(pid: pid, fd: $0.proc_fd) }
+    }
+
+    private static func entry(pid: pid_t, fd: Int32) -> SocketEntry? {
+        var info = socket_fdinfo()
+        let size = Int32(MemoryLayout<socket_fdinfo>.stride)
+        guard proc_pidfdinfo(pid, fd, PROC_PIDFDSOCKETINFO, &info, size) == size else { return nil }
+        let socket = info.psi
+        guard socket.soi_family == AF_INET || socket.soi_family == AF_INET6 else { return nil }
+
+        switch Int(socket.soi_kind) {
+        case SOCKINFO_TCP:
+            let tcp = socket.soi_proto.pri_tcp
+            return make(pid, .tcp, tcp.tcpsi_ini, connecting: tcp.tcpsi_state == TSI_S_SYN_SENT)
+        case SOCKINFO_IN where socket.soi_protocol == IPPROTO_UDP:
+            return make(pid, .udp, socket.soi_proto.pri_in, connecting: false)
+        default:
+            return nil
+        }
+    }
+
+    private static func make(
+        _ pid: pid_t, _ transport: SocketEntry.Transport, _ inet: in_sockinfo, connecting: Bool
+    ) -> SocketEntry {
+        // Ports are stored in network byte order inside an int.
+        let remotePort = Int(UInt16(truncatingIfNeeded: inet.insi_fport).bigEndian)
+        let localPort = Int(UInt16(truncatingIfNeeded: inet.insi_lport).bigEndian)
+        let remote = address(inet.insi_faddr, isIPv4: inet.insi_vflag & UInt8(INI_IPV4) != 0)
+        return SocketEntry(
+            pid: pid, transport: transport, localPort: localPort,
+            remoteAddress: remotePort == 0 ? nil : remote,
+            remotePort: remotePort, connecting: connecting
+        )
+    }
+
+    private static func address(
+        _ value: in_sockinfo.__Unnamed_union_insi_faddr, isIPv4: Bool
+    ) -> String? {
+        var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+        var copy = value
+        let ok: Bool = withUnsafePointer(to: &copy) { pointer in
+            if isIPv4 {
+                var v4 = pointer.withMemoryRebound(to: in4in6_addr.self, capacity: 1) { $0.pointee.i46a_addr4 }
+                return inet_ntop(AF_INET, &v4, &buffer, socklen_t(buffer.count)) != nil
+            }
+            var v6 = pointer.withMemoryRebound(to: in6_addr.self, capacity: 1) { $0.pointee }
+            return inet_ntop(AF_INET6, &v6, &buffer, socklen_t(buffer.count)) != nil
+        }
+        guard ok else { return nil }
+        return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
+}
+
+/// Facts about a process the gate needs, from the same kernel tables.
+public enum ProcessFacts {
+    public static func parent(of pid: pid_t) -> pid_t? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return pid_t(info.pbi_ppid)
+    }
+
+    /// The process macOS holds responsible for `pid`: the app an XPC helper
+    /// works for (Safari for WebKit's networking process), or the app a
+    /// child inherited it from. It is what Activity Monitor and privacy
+    /// prompts attribute work to.
+    ///
+    /// GOTCHA: `responsibility_get_pid_responsible_for_pid` is not public API,
+    /// though long-stable (measured 2026-12-15, docs/01 §21). Looked up at
+    /// run time; if it ever goes, this returns nil and helpers are judged as
+    /// themselves (Safari's pages then wait in strict mode: fail closed).
+    public static func responsible(for pid: pid_t) -> pid_t? {
+        guard let lookup = responsibleLookup else { return nil }
+        let owner = lookup(pid)
+        return owner > 0 ? owner : nil
+    }
+
+    private typealias ResponsibleLookup = @convention(c) (pid_t) -> pid_t
+    private static let responsibleLookup: ResponsibleLookup? = {
+        guard let handle = dlopen(nil, RTLD_NOW),
+              let symbol = dlsym(handle, "responsibility_get_pid_responsible_for_pid") else { return nil }
+        return unsafeBitCast(symbol, to: ResponsibleLookup.self)
+    }()
+
+    /// The executable's path, or nil if the process is gone.
+    public static func path(of pid: pid_t) -> String? {
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))   // PROC_PIDPATHINFO_MAXSIZE
+        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        guard length > 0 else { return nil }
+        return String(decoding: buffer.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
+
+    /// When the process started, from the kernel; nil if it is gone.
+    public static func startTime(of pid: pid_t) -> Date? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return Date(timeIntervalSince1970: Double(info.pbi_start_tvsec) + Double(info.pbi_start_tvusec) / 1_000_000)
+    }
+
+    /// pid, its parent, its parent's parent… up to (not including) launchd.
+    /// Bounded, in case a cycle ever appears from pid reuse mid-walk.
+    public static func ancestry(of pid: pid_t, limit: Int = 32) -> [pid_t] {
+        var chain: [pid_t] = []
+        var current: pid_t? = pid
+        while let next = current, next > 1, chain.count < limit, !chain.contains(next) {
+            chain.append(next)
+            current = parent(of: next)
+        }
+        return chain
+    }
+}

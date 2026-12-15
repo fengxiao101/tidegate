@@ -8,6 +8,8 @@ This page points to the detailed document for a particular task or question.
 | You want to… | Read |
 |---|---|
 | Understand the project | [Project README](../README.md) |
+| Understand what Tidegate is for now: the on-demand gate | [The on-demand gate](08-on-demand-gate.md) |
+| See every known gap that is not fixed yet | [Open gaps](09-open-gaps.md) |
 | See what has actually been tested | [Verification](verification.md) |
 | Try or install the Mac engine safely | [Installing safely](03-installing-safely.md) |
 | Set up the router implementation | [Setting up the box](06-setting-up-the-box.md) |
@@ -16,6 +18,13 @@ This page points to the detailed document for a particular task or question.
 | Report a possible bypass | [Security policy](../SECURITY.md) |
 
 ## Understand the system
+
+### [The on-demand gate](08-on-demand-gate.md)
+
+What Tidegate is for: an internet connection that is closed until something
+you are doing needs it. Why the project changed purpose, which self-control
+features stay in the engine, what the gate protects against and what it does
+not, the two engines (pf, then Network Extension), and the build phases.
 
 ### [Architecture, threat model, and design history](02-architecture-and-plan.md)
 

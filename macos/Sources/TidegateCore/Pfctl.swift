@@ -24,6 +24,14 @@ public struct PfctlError: Error, CustomStringConvertible {
 /// The bits of pfctl that MacAgent needs, so a test can supply a version
 /// that fails on demand. Fail-closed is the most important behaviour in the
 /// package and an untestable one would be a claim, not a fact.
+/// The gate's one fast operation, apart from PfLoader so fakes that do not
+/// care about the gate need not implement it.
+public protocol GateSwitch: Sendable {
+    func setGate(open: Bool) throws
+    func setLocalNetwork(trusted: Bool) throws
+    func setResolvers(_ addresses: [String]) throws
+}
+
 public protocol PfLoader: Sendable {
     var executable: String { get }
     var isAvailable: Bool { get }
@@ -87,7 +95,7 @@ public extension PfLoader {
     }
 }
 
-public struct Pfctl: PfLoader, Sendable {
+public struct Pfctl: PfLoader, GateSwitch, AwayRules, Sendable {
     public static let defaultPath = "/sbin/pfctl"
 
     public let executable: String
@@ -155,6 +163,48 @@ public struct Pfctl: PfLoader, Sendable {
             throw PfctlError("pfctl -E returned success but pf is still disabled")
         }
         return true
+    }
+
+    /// Fill or empty the gate's table (PfRuleset.gateTable). One kernel
+    /// call, no reload: this runs on the user's first key press after a
+    /// quiet spell, and must finish before their click.
+    public func setGate(open: Bool) throws {
+        try fill(PfRuleset.gateTable, with: open ? PfRuleset.gateOpenAddresses : [])
+    }
+
+    /// Open the local network (trusted) or gate it like the internet.
+    public func setLocalNetwork(trusted: Bool) throws {
+        try fill(PfRuleset.lanTable, with: trusted ? PfRuleset.privateRanges : [])
+    }
+
+    public func setResolvers(_ addresses: [String]) throws {
+        try fill(PfRuleset.resolverTable, with: addresses)
+    }
+
+    /// AwayRules: replace the per-connection sub-ruleset, checked first. A
+    /// few rules, so a reload is one small pfctl call.
+    public func loadConnections(_ rules: [String]) throws {
+        let text = rules.joined(separator: "\n") + "\n"
+        let path = "\(PfRuleset.anchor)/\(PfRuleset.awayAnchor)"
+        let check = try run(["-a", path, "-n", "-f", "-"], input: text)
+        guard check.status == 0 else { throw PfctlError("pf rejected a connection rule: \(check.complaint)") }
+        if dryRun { return }
+        let result = try run(["-a", path, "-f", "-"], input: text)
+        guard result.status == 0 else {
+            throw PfctlError("could not load the connection rules: \(result.complaint)")
+        }
+    }
+
+    private func fill(_ table: String, with addresses: [String]) throws {
+        if dryRun { return }
+        let base = ["-a", PfRuleset.anchor, "-t", table]
+        let arguments = addresses.isEmpty
+            ? base + ["-T", "flush"]
+            : base + ["-T", "replace"] + addresses
+        let result = try run(arguments)
+        guard result.status == 0 else {
+            throw PfctlError("could not set <\(table)>: \(result.complaint)")
+        }
     }
 
     /// Reload /etc/pf.conf.
@@ -273,31 +323,7 @@ public struct Pfctl: PfLoader, Sendable {
         guard isAvailable else {
             throw PfctlError("\(executable) not found. pf is macOS/BSD only.")
         }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-
-        let out = Pipe(), err = Pipe(), stdin = Pipe()
-        process.standardOutput = out
-        process.standardError = err
-        process.standardInput = stdin
-
-        try process.run()
-        if let input {
-            stdin.fileHandleForWriting.write(Data(input.utf8))
-        }
-        // Closed whether or not there was input: pfctl reading `-f -` waits
-        // for EOF, so leaving it open would hang forever.
-        try? stdin.fileHandleForWriting.close()
-
-        let stdoutData = out.fileHandleForReading.readDataToEndOfFile()
-        let stderrData = err.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-
-        return Outcome(
-            status: process.terminationStatus,
-            stdout: String(decoding: stdoutData, as: UTF8.self),
-            stderr: String(decoding: stderrData, as: UTF8.self)
-        )
+        let result = try Subprocess.run(executable, arguments, input: input)
+        return Outcome(status: result.status, stdout: result.stdout, stderr: result.stderr)
     }
 }

@@ -150,6 +150,26 @@ class RealNftAcceptsOurRulesets(unittest.TestCase):
         policy = _policy({"phone": {"label": "P", "mac": "aa:bb:cc:dd:ee:ff"}})
         self.assertValid(ruleset.build_panic(policy), "panic")
 
+    def test_the_unknown_device_drop(self):
+        # --block-unknown-devices: iifname/oifname, ct direction and a rule
+        # comment are expressions nothing else here uses. One client freed by
+        # an unlock, so the accept rules ahead of the drop are checked too.
+        policy = _policy(
+            {"phone": {"label": "P", "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.1.20"},
+             "laptop": {"label": "L", "mac": "11:22:33:44:55:66", "ip": "2001:db8::5"}},
+            exempt=["192.168.1.0/24"],
+        )
+        text = ruleset.build(policy, frozenset({"laptop"}), unknown_devices_on="br-lan")
+        self.assertValid(text, "unknown-devices")
+        for expression in ("ether saddr", "ip saddr", "ct direction original", "comment"):
+            self.assertIn(expression, text)
+        self.assertValid(ruleset.build_panic(policy, unknown_devices_on="br-lan"),
+                         "unknown-devices panic")
+
+    def test_the_last_resort_ruleset(self):
+        # Loaded when even the panic ruleset could not be built.
+        self.assertValid(ruleset.DROP_EVERYTHING, "drop-everything")
+
     def test_the_shipped_example_policy(self):
         example = Path(__file__).resolve().parents[2] / "shared/example-policy.json"
         policy = load(example)

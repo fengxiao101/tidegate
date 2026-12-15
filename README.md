@@ -4,58 +4,65 @@
 [![release](https://img.shields.io/github/v/release/fengxiao101/tidegate)](https://github.com/fengxiao101/tidegate/releases)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-**A self-imposed internet blocker built to hold when you would rather it
-didn't.**
+**Internet only when you need it. A Mac that is closed to the internet the
+rest of the time.**
 
-Most blockers are apps that can be disabled in a few seconds. That is useful
-for avoiding distractions, but it fails at the exact moment a commitment
-matters. Tidegate starts from a different question:
+Most of the day, a computer is connected to the internet whether or not
+anyone is using it. It is reachable from outside, and any background
+software can talk out, malware included. Tidegate's idea is a **gate**:
 
-> Where should the block live, and what should it cost to undo?
+- **On:** the internet is open only to what needs it at that moment: the
+  app you are using, work you started, apps you use keeping themselves in
+  sync, and macOS's own essentials. Unknown software never gets a
+  connection, and nothing on the internet can connect in.
+- **Off:** completely normal internet.
 
-Tidegate can enforce a block in two places:
+**The bar is that you notice no difference.** Pages load at the same speed,
+calls do not drop, messages still arrive, backups still run, and there are
+no prompts.
 
-- on a small Linux router (OpenWrt, a Linux distribution made for routers, or
-  Debian), using the kernel's `nftables` firewall; or
-- on a Mac, using macOS's built-in `pf` firewall and a privileged Swift
-  service.
+The design, with a check of everything a person might do on a Mac and what
+the gate does and does not protect against, is in
+[`docs/08-on-demand-gate.md`](docs/08-on-demand-gate.md). How it works, on
+macOS's own packet filter and with no Apple developer account:
 
-Both implementations read the same policy format and implement the same
-delayed-unlock behavior. An unlock is not an instant off switch: request it,
-wait for the configured delay, then confirm it during a short window.
+- **While you are here:** open. It opens on your first key press, before
+  your click.
+- **While you are away** (screen locked, display asleep, or no input and no
+  video, call or music):
+  - each blocked connection is traced to the program that made it;
+  - apps you use, work you started and macOS's essentials get just the
+    server they asked for;
+  - unknown programs get nothing.
 
-- **Packet-level enforcement:** the block is loaded into a kernel firewall,
-  not maintained by a window that must stay open.
-- **Commitment-aware unlocking:** early access takes time and a second,
-  deliberate confirmation.
-- **An explicit threat model:** known bypasses are closed, detected, narrowed,
-  or accepted in writing.
-- **Two implementations, one contract:** Python and Swift are checked against
-  the same hand-written behavior cases.
-
+[The gate](docs/08-on-demand-gate.md) · [Where Tidegate came from](#where-tidegate-came-from) ·
 [Design](#design) · [Threat model](#threat-model) ·
-[Verified evidence](#what-is-verified) ·
-[Safe trial](#try-it-without-changing-your-network) · [Installation](#installing)
+[Verified evidence](#what-is-verified) · [Installation](#installing)
 
-Tidegate is for an adult restricting their own access. It is not parental
-control, monitoring software, or a claim that a device owner can be made
-powerless over their own machine. Version 0.1 is a developer preview; its
-current proof boundaries are summarized in [What is verified](#what-is-verified).
+Version 0.1 is a developer preview. What runs today is the engine underneath:
+a root service that loads and checks firewall rules, a menu bar app with
+one-click setup, and a router implementation. The gate is the next phase;
+see [What is verified](#what-is-verified).
 
-## Why Tidegate exists
+## Where Tidegate came from
 
-Blocking traffic is the easy part. The difficult part is making the block
-survive a change of mind.
+Tidegate started as a **self-control blocker**: weekly blocking schedules,
+"locked" sessions whose early unlock costs a wait and a second
+confirmation, a lifetime allowance of emergency unlocks, an append-only
+ledger, and a small router that enforces all of it from outside the device.
+That work produced what the gate needs: a root service that loads packet-
+filter rules and fails closed, tamper detection, a tested installer, and a
+threat model that names every known bypass.
 
-If the block runs only inside an ordinary app, the same user who enabled it
-can usually disable or delete it. Tidegate moves enforcement below the app:
-into the operating system's packet filter, or onto another machine in the
-network path. It then adds deliberate friction to the supported escape route.
+**Those features remain in the engine, tested, and usable from the command
+line and the policy file.** They are hidden from the menu bar app, whose
+single switch is now the gate. The rest of this README describes that engine
+and its design, which the gate builds on.
 
-This does not make Tidegate unbreakable. Someone with administrator access to
-the Mac can defeat the Mac layer; someone with root access to the router can
-defeat the router layer. The goal is to turn an impulsive click into a
-deliberate action whose cost is understood and, where possible, recorded.
+The engine's threat model is unchanged: someone with administrator access to
+the Mac can defeat the Mac layer, and someone with root on the router can
+defeat the router layer. The gate does not claim otherwise: malware with
+root is out of scope ([docs/08 §8](docs/08-on-demand-gate.md#8-securing-tidegate-itself)).
 
 ## Design
 
@@ -334,12 +341,14 @@ possible bypass privately as described in [SECURITY.md](SECURITY.md).
 
 ## Roadmap
 
-The next evidence milestone is the privileged Mac VM proof, followed by a
-physical-router trial. A macOS menu bar app for one-click pausing is in
-development; it is not part of this release, and the command-line tools above
-remain the way to exercise the engine. Priorities and the reasoning behind
-their order are in the [roadmap](docs/05-roadmap.md); released changes are in
-the [changelog](CHANGELOG.md).
+The gate is built and tested without root. Next is running it as root in a
+VM ([docs/08 §11](docs/08-on-demand-gate.md#11-to-measure-in-the-vm)).
+Every known gap is listed in [docs/09](docs/09-open-gaps.md).
+
+The menu bar app and its one-password setup first ran as root in a macOS VM
+on 2026-12-14. Setup's self-test proved the block, and pause and resume
+worked from the real menu. Priorities are in the [roadmap](docs/05-roadmap.md);
+changes are in the [changelog](CHANGELOG.md).
 
 ## License
 

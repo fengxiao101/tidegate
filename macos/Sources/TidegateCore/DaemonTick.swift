@@ -13,6 +13,10 @@
 import Foundation
 
 public enum DaemonTick {
+    /// Floor between ticks woken by notifications. 1 s: a click still feels
+    /// instant, and a flood of wake-ups cannot run pfctl in a tight loop.
+    public static let minimumSpacingSeconds = 1.0
+
     public static func secondsUntilNextWake(
         now: Date,
         minutesUntilChange: Int?,
@@ -31,5 +35,36 @@ public enum DaemonTick {
         // whole interval to notice.
         let wait = Int((boundary - now.timeIntervalSince1970).rounded(.up)) + 1
         return max(1, min(intervalSeconds, wait))
+    }
+
+    /// Seconds to sleep after a tick, counted from `now` (when the tick's
+    /// work finished) but reasoned from `decidedAt` (when the mode was
+    /// decided). Mixing the two instants let a boundary that fell during a
+    /// slow tick be skipped for a whole interval.
+    ///
+    /// `deadlines`: moments the decision changes by itself, such as a timed
+    /// pause or an unlock running out. One that passed during the tick
+    /// returns 0: decide again at once rather than sleep on stale rules.
+    public static func secondsToSleep(
+        decidedAt: Date,
+        now: Date,
+        minutesUntilChange: Int?,
+        deadlines: [Date],
+        intervalSeconds: Int
+    ) -> Int {
+        let fromDecision = secondsUntilNextWake(
+            now: decidedAt,
+            minutesUntilChange: minutesUntilChange,
+            intervalSeconds: intervalSeconds
+        )
+        let elapsed = Int(now.timeIntervalSince(decidedAt).rounded(.down))
+        var seconds = max(0, fromDecision - elapsed)
+        for deadline in deadlines where deadline > decidedAt {
+            let untilDeadline = deadline.timeIntervalSince(now)
+            // +0 s past a future deadline would wake a hair early and decide
+            // the old mode again; ceil lands just after it.
+            seconds = min(seconds, max(0, Int(untilDeadline.rounded(.up))))
+        }
+        return seconds
     }
 }

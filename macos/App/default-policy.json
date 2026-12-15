@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "timezone": "UTC",
+  "clients": {
+    "this-mac": {
+      "label": "This Mac",
+      "mac": "00:00:00:00:00:00"
+    }
+  },
+  "windows": [],
+  "blocked_domains": [],
+  "exempt_destinations": []
+}

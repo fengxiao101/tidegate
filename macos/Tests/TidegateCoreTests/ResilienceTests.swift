@@ -35,6 +35,58 @@ private func mondayNineToTwelve() -> [String: Any] {
 final class DaemonTickTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_796_633_910)  // Mon 08:58:30Z
 
+    func testASlowTickDoesNotSleepThroughABoundary() {
+        // Decided at 08:59:59.5 with the 09:00 boundary half a second away;
+        // the tick's pfctl calls end at 09:00:01. Reasoning from the finish
+        // time used to find the NEXT change and sleep a whole interval.
+        let decidedAt = Date(timeIntervalSince1970: 1_796_634_000 - 0.5)
+        let finished = decidedAt.addingTimeInterval(1.5)
+        // At most the usual one-second pad past the boundary, never 30.
+        XCTAssertLessThanOrEqual(
+            DaemonTick.secondsToSleep(
+                decidedAt: decidedAt, now: finished,
+                minutesUntilChange: 1, deadlines: [], intervalSeconds: 30
+            ),
+            1
+        )
+    }
+
+    func testADeadlineThatPassedDuringTheTickMeansDecideAgainNow() {
+        let pauseEnds = now.addingTimeInterval(0.2)
+        XCTAssertEqual(
+            DaemonTick.secondsToSleep(
+                decidedAt: now, now: now.addingTimeInterval(0.6),
+                minutesUntilChange: nil, deadlines: [pauseEnds], intervalSeconds: 30
+            ),
+            0,
+            "an expired pause must not linger for a whole interval"
+        )
+    }
+
+    func testAFutureDeadlineWakesJustAfterIt() {
+        XCTAssertEqual(
+            DaemonTick.secondsToSleep(
+                decidedAt: now, now: now,
+                minutesUntilChange: nil, deadlines: [now.addingTimeInterval(12.3)],
+                intervalSeconds: 30
+            ),
+            13
+        )
+    }
+
+    func testADeadlineAlreadyPastAtDecisionTimeIsIgnored() {
+        // Decided after it ran out, so this tick already applied its end;
+        // counting it again would spin.
+        XCTAssertEqual(
+            DaemonTick.secondsToSleep(
+                decidedAt: now, now: now,
+                minutesUntilChange: nil, deadlines: [now.addingTimeInterval(-5)],
+                intervalSeconds: 30
+            ),
+            30
+        )
+    }
+
     func testNoChangeComingMeansTheOrdinaryInterval() {
         XCTAssertEqual(
             DaemonTick.secondsUntilNextWake(

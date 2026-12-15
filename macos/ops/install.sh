@@ -30,6 +30,9 @@
 # The full card, including Recovery mode, is docs/03 section 5. Print it.
 
 set -euo pipefail
+# Root: trust nothing from the caller's environment (docs/01 §22).
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+unset BASH_ENV ENV CDPATH
 
 BINARY_SOURCE=""
 CLIENT=""
@@ -106,7 +109,7 @@ while IFS='=' read -r key value; do
     case "$key" in
         LABEL|TRIAL_LABEL|WATCHDOG_LABEL)
             [[ "$value" =~ ^[A-Za-z0-9._-]+$ ]] || die "bad label from \`paths\`: $value" ;;
-        BINARY|POLICY|ANCHOR_FILE|PF_CONF|PLIST|LOG|STAGING|TRIAL_DEADLINE|TRIAL_SCRIPT|TRIAL_PLIST|WATCHDOG_PLIST|LOCK_STATE|LEDGER|UNINSTALLER)
+        BINARY|POLICY|ANCHOR_FILE|PF_CONF|PLIST|LOG|STAGING|TRIAL_DEADLINE|TRIAL_SCRIPT|TRIAL_PLIST|WATCHDOG_PLIST|LOCK_STATE|LEDGER|SERVICE_STATUS|QUICK_PAUSE|APP_REQUIREMENT|TRAFFIC_DIRECTORY|GATE_SETTINGS|KNOWN_APPS|UNINSTALLER)
             [[ "$value" == /* && "$value" != *..* ]] || die "bad path from \`paths\`: $value" ;;
         *) die "unexpected key from \`tidegatectl paths\`: $key" ;;
     esac
@@ -118,7 +121,8 @@ done < <("$BINARY_SOURCE" paths)
 # on. Say that, rather than dying forty lines later on an unbound variable.
 for key in BINARY POLICY ANCHOR_FILE PF_CONF PLIST LABEL LOG WATCHDOG_PLIST \
            WATCHDOG_LABEL LOCK_STATE LEDGER STAGING TRIAL_DEADLINE \
-           TRIAL_SCRIPT TRIAL_PLIST TRIAL_LABEL UNINSTALLER; do
+           TRIAL_SCRIPT TRIAL_PLIST TRIAL_LABEL SERVICE_STATUS QUICK_PAUSE \
+           APP_REQUIREMENT TRAFFIC_DIRECTORY GATE_SETTINGS KNOWN_APPS UNINSTALLER; do
     # ${!key} is bash's indirect expansion: the value of the variable NAMED by
     # $key. Not zsh's ${(P)key}, which is why this script declares bash.
     [[ -n "${!key:-}" ]] || die \
@@ -283,6 +287,8 @@ render() {
         -e "s|__TRIAL_SCRIPT__|$TRIAL_SCRIPT|g" \
         -e "s|__TRIAL_PLIST__|$TRIAL_PLIST|g" \
         -e "s|__TRIAL_LABEL__|$TRIAL_LABEL|g" \
+        -e "s|__QUICK_PAUSE__|$QUICK_PAUSE|g" \
+        -e "s|__SERVICE_STATUS__|$SERVICE_STATUS|g" \
         "$1"
 }
 
@@ -315,6 +321,8 @@ step "daemon writes the file itself at 600, and doctor checks both"
 run install -d -m 755 -o root -g wheel "$(dirname "$LOCK_STATE")"
 step "the ledger beside it ($(basename "$LEDGER")) is append-only on purpose -"
 step "it is how a reset emergency count becomes visible, so nothing truncates it"
+
+say "   menu bar control -> $QUICK_PAUSE (root's; the app asks over XPC)"
 
 # --- 3. the anchor file, BEFORE pf.conf mentions it -------------------------
 
@@ -461,6 +469,22 @@ install_job() {
 }
 
 say "7. daemon -> $PLIST"
+# The log lists servers the gate opened or refused: part of a browsing
+# history. launchd creates it world-readable and keeps an existing file's
+# mode, so it is made root-only first (security review, 2026-12-15).
+if [[ -e "$LOG" ]]; then
+    run chmod 600 "$LOG"
+else
+    run install -m 600 -o root -g wheel /dev/null "$LOG"
+fi
+# Rotated by macOS's newsyslog at 1 MB, five kept, so no flood of log lines
+# can fill the disk. Columns: file, owner:group, mode, count, size (KB),
+# time (* = any), flags (J = bzip2 old ones).
+ROTATION=/etc/newsyslog.d/tidegate.conf
+rotation_candidate="$(stage tidegate.newsyslog.conf)"
+printf '%s root:wheel 600 5 1024 * J\n' "$LOG" > "$rotation_candidate"
+run install -m 644 -o root -g wheel "$rotation_candidate" "$ROTATION"
+rm -f "$rotation_candidate"
 install_job "$HERE/tidegate.daemon.plist" "$PLIST" "$LABEL"
 
 # Installed is not running. launchd accepts a job and then declines to start

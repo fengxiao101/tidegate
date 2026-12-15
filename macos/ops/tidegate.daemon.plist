@@ -32,6 +32,8 @@
         <string>__POLICY__</string>
         <string>--client</string>
         <string>__CLIENT__</string>
+        <string>--quick-pause</string>
+        <string>__QUICK_PAUSE__</string>
         <!-- Explicit: `run` refuses to start without --commit or --dry-run,
              so this file can never be ambiguous about whether it enforces. -->
         <string>--commit</string>
@@ -43,6 +45,15 @@
     <true/>
     <key>KeepAlive</key>
     <true/>
+
+    <!-- The menu bar app's control channel (Control.swift). Only launchd,
+         for a root job, can register this name, so the app knows it is
+         talking to the real daemon. -->
+    <key>MachServices</key>
+    <dict>
+        <key>app.tidegate.control</key>
+        <true/>
+    </dict>
 
     <!-- Both to one file, in order, so a failure and what preceded it are
          readable together. -->

@@ -105,6 +105,23 @@ class Writer(unittest.TestCase):
         self.assertTrue(writer.write(POLICY, active=True))
         self.assertFalse(self.path.exists())
 
+    def test_a_failed_reload_is_retried_on_the_next_write(self):
+        # The file already matches after a failed reload, so comparing with
+        # it alone said "nothing to do" forever and soft mode stayed off.
+        writer = self.writer("false")
+        with self.assertRaises(EnforcementError):
+            writer.write(POLICY, active=True)
+        with self.assertRaises(EnforcementError):
+            writer.write(POLICY, active=True)
+        writer.reload_commands = (["true"],)
+        self.assertTrue(writer.write(POLICY, active=True))
+        self.assertFalse(writer.write(POLICY, active=True))
+
+    def test_a_corrupt_file_is_rewritten_rather_than_raising(self):
+        self.path.write_bytes(b"\xff\xfe not utf-8")
+        self.assertTrue(self.writer().write(POLICY, active=True))
+        self.assertIn("address=/reddit.com/", self.path.read_text())
+
     def test_no_change_means_no_reload_attempt(self):
         # A broken reload must not raise on a write that didn't need to happen.
         self.writer().write(POLICY, active=True)

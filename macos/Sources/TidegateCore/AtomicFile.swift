@@ -18,6 +18,14 @@ public enum AtomicFile {
         public let description: String
     }
 
+    /// `value` as readable JSON (indented, keys sorted, ending in a newline),
+    /// written atomically: for the small settings files root keeps.
+    public static func writeJSON<Value: Encodable>(_ value: Value, to path: String, mode: mode_t) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try write(String(decoding: try encoder.encode(value), as: UTF8.self) + "\n", to: path, mode: mode)
+    }
+
     /// Write `text` to `path`, replacing whatever is there, atomically.
     ///
     /// The temporary file is created in the SAME directory, because rename is
@@ -31,10 +39,11 @@ public enum AtomicFile {
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o755]
         )
-        // Per-process name: two writers must not pick the same temporary and
-        // interleave into one file.
+        // Unique per write, not just per process: O_EXCL refuses an existing
+        // name, so a temporary left by a crash would otherwise block every
+        // later writer that happened to get the same pid, root's included.
         let temporary = directory.appendingPathComponent(
-            ".\(destination.lastPathComponent).\(getpid()).tmp"
+            ".\(destination.lastPathComponent).\(getpid()).\(UUID().uuidString).tmp"
         ).path
 
         let descriptor = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode)

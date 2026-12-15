@@ -65,7 +65,7 @@ Every row is a real bypass we either close or knowingly accept.
 | Edit policy.json to delete the window | Closed for a running scheduler — it keeps the policy it started with, so this needs a restart; a committed `unlock` or `clear` refuses a file that differs from the one the scheduler loaded (both layers, since 2026-12-11); and a restart by hand onto a looser policy is written to the ledger as `policy_loosened`, naming each loosening |
 | Restart the scheduler with a weakened policy | Accept — needs root on the box. See below. |
 | `pfctl -a tidegate -F rules` on the Mac | Accept, but **recorded** — same mechanism as the box's flush, same one-tick gap. Whether a plain reboot also triggers it is unmeasured: docs/03 step 14. |
-| `killall tidegatectl` / kill the box's daemon | **Does not work.** Measured: the kernel keeps the loaded rules, so the block stays in force with nothing running. |
+| `killall tidegatectl` / kill the box's daemon | **Does not work.** Measured: the kernel keeps the loaded rules, so the block stays in force with nothing running. The service manager restarts the box's daemon 5 s later, without limit: until 2026-12-15 procd gave up after five deaths within an hour, so killing it (or crashing it out of memory from the status page) five times froze the rules and the next block never started |
 | `nft delete table inet tidegate` by hand | Accept, but **recorded**. Root on the box defeats the box; the daemon restores the rules within one tick and writes `enforcement_restored` to the append-only ledger, which `doctor` counts. Measured: the gap is one tick wide. |
 | Delete the audit ledger too | Accept — two deliberate deletions, visible gap |
 | Turn off the iOS app's Screen Time access | None — accept, or third-party passcode |
@@ -172,11 +172,17 @@ OpenWrt can do.
 - No SSH key for the box on the laptop. If getting in requires finding a cable
   and a keyboard, that *is* the commitment device.
 
-### Layer 1 — macOS agent
+### Layer 1 — macOS app and service
 
-A root daemon run by `launchd`, plus `tidegatectl` for the user. See the
-Phase 3 decision below for why this is a plain `LaunchDaemon` rather than
-`SMAppService`.
+A small menu bar app is the normal control surface. A root background service,
+run by `launchd`, owns enforcement; `tidegatectl` remains a developer and
+diagnostic tool. The user-facing shape is specified in
+[`07-menu-bar-app.md`](07-menu-bar-app.md).
+
+The split matters: the app is easy to open and quit, but a session does not
+depend on the app staying open. The service keeps the state and changes the
+firewall. The app asks for bounded actions such as “start a 25-minute quick
+pause” and displays the service's verified result.
 
 - Daemon owns a `pf` anchor. Modes: `allow`, `soft` and `block_all`, the
   same three as the box. (An earlier draft planned allowlist and blocklist
@@ -371,7 +377,18 @@ command line, where an Xcode app target with an embedded helper does not.
 better install story, updates with the app. It is wrong for a personal
 commitment device.
 
-A menu bar app is deferred: cosmetic, and it drags the Xcode project back in.
+At this checkpoint the menu bar app was deferred as “cosmetic” because it
+would bring back an Xcode app target. **That product decision was reversed on
+2026-12-14.** A terminal-and-JSON workflow is not the intended Tidegate
+experience. The menu bar app is now the product surface, with the command-line
+tool kept as its engine test harness and diagnostics interface. The new
+direction is recorded in [`07-menu-bar-app.md`](07-menu-bar-app.md).
+
+The enforcement service still stays independent of the app. Quitting or
+deleting a user interface must not silently end a locked session. A voluntary
+quick pause, on the other hand, deliberately behaves like an ordinary one-click
+toggle. Keeping those two session types distinct provides a Caffeine-like
+default without pretending commitment mode is easy to switch off.
 
 **The verification advantage.** On macOS the enforcer and the blocked machine
 are the same computer, so unlike the Tidegate box the self-test can genuinely

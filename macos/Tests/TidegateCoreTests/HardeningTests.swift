@@ -184,3 +184,12 @@ final class SelfTestLeakTests: XCTestCase {
         )
     }
 }
+
+final class FileTrustRealPathTests: XCTestCase {
+    func testTheRealDirectoriesAreCheckedNotTheLinksToThem() {
+        // /etc and /var are symlinks into /private; the walk must check the
+        // directories they point to.
+        XCTAssertEqual(FileTrust.realPath("/etc/pf.conf"), "/private/etc/pf.conf")
+        XCTAssertEqual(FileTrust.realPath("/var/db/tidegate/not-yet/x.json"), "/private/var/db/tidegate/not-yet/x.json")
+    }
+}

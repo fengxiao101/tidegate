@@ -80,7 +80,7 @@ class BlocklistWriter:
     """Writes the blocklist and tells dnsmasq to re-read it.
 
     The write is skipped when the contents are unchanged, so the scheduler
-    doesn't reload the resolver on every tick.
+    doesn't reload the resolver on every tick — unless the last reload failed.
     """
 
     def __init__(
@@ -93,20 +93,36 @@ class BlocklistWriter:
         self.path = Path(path)
         self.dry_run = dry_run
         self.reload_commands = reload_commands
+        #: Set when the file was written but dnsmasq has not read it. Kept in
+        #: memory because the file alone can't say: after a failed reload it
+        #: already matches, and comparing with it skipped the retry forever.
+        self._reload_owed = False
 
     def write(self, policy: Policy, *, active: bool) -> bool:
-        """Returns whether the file changed. Reloads dnsmasq when it did."""
+        """Returns whether dnsmasq was given new contents. Retries a failed
+        reload on every call until one succeeds."""
         text = render(policy, active=active)
-        if self.path.exists() and self.path.read_text(encoding="utf-8") == text:
+        unchanged = self._on_disk() == text
+        if unchanged and not self._reload_owed:
             return False
         if self.dry_run:
             return True
-        # 0644, not the default 0600: dnsmasq reads this file as its own
-        # user, and there is nothing secret in a domain list. The directory
-        # it lives in is root's, which is what keeps it honest.
-        files.write_atomic(self.path, text, mode=0o644)
+        if not unchanged:
+            # 0644, not the default 0600: dnsmasq reads this file as its own
+            # user, and there is nothing secret in a domain list. The
+            # directory it lives in is root's, which is what keeps it honest.
+            files.write_atomic(self.path, text, mode=0o644)
+            self._reload_owed = True
         self.reload()
+        self._reload_owed = False
         return True
+
+    def _on_disk(self) -> str | None:
+        """The file's contents, or None if absent. Undecodable bytes become
+        U+FFFD, so a damaged file reads as different and is rewritten."""
+        if not self.path.exists():
+            return None
+        return self.path.read_text(encoding="utf-8", errors="replace")
 
     def reload(self) -> None:
         """Ask dnsmasq to re-read its config.

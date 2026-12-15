@@ -72,9 +72,11 @@ on weekday mornings, everything blocked overnight, a soft evening.
   address family only.
 - **GOTCHA for the box:** phones and Macs use a different "Private Wi-Fi
   Address" per network, and can change it. If a device's address changes, the
-  box no longer recognises it and it is not blocked. Give it both `mac` and a
-  static DHCP lease's `ip`, or turn off Private Wi-Fi Address for that network.
-  `doctor` warns when a named device is not on the network.
+  box no longer recognises it and it is not blocked. A static DHCP lease does
+  not help: the lease is tied to the old address, so the device gets a new IP
+  too. Turn off Private Wi-Fi Address for the box's network on every device
+  the policy names. `doctor` warns when a named device is not on the network,
+  and when devices the policy does not list are (they are never blocked).
 
 ## `windows`
 

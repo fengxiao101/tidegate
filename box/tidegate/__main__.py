@@ -19,16 +19,19 @@
 from __future__ import annotations
 
 import argparse
+import functools
 from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass
 import logging
 import signal
 import sys
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
-from . import (__version__, audit, dns, doctor, files, heartbeat, lock as lock_module,
+from . import (__version__, audit, dns, doctor, files, heartbeat, lan, lock as lock_module,
                ruleset, schedule, strictness, ui)
+from .conntrack import Conntrack
 from .enforcer import Enforcer
 from .policy import MODE_NAMES, Mode, Policy, last_good_path, load
 from .errors import TidegateError, PolicyError
@@ -48,6 +51,10 @@ DEFAULT_POLICY_PATH = Path("/etc/tidegate/policy.json")
 #: How often `run` re-evaluates. Windows have minute resolution, so 30s means
 #: a block starts within half a minute of its scheduled time.
 DEFAULT_TICK_SECONDS = 30
+
+#: --host value meaning "the LAN address if it can be told, else every
+#: interface, said out loud" (_resolve_host).
+AUTO_HOST = "auto"
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -99,6 +106,7 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="actually load the rules (without this, prints them and exits)",
     )
+    _add_unknown_device_flags(apply_cmd)
 
     run_cmd = sub.add_parser("run", help="scheduler loop")
     run_cmd.add_argument(
@@ -110,13 +118,15 @@ def _build_parser() -> argparse.ArgumentParser:
     run_cmd.add_argument(
         "--serve", action="store_true", help="also run the status page"
     )
-    run_cmd.add_argument("--port", type=int, default=ui.DEFAULT_PORT)
+    _add_page_flags(run_cmd)
+    _add_unknown_device_flags(run_cmd)
     run_cmd.add_argument(
         "--dry-run", action="store_true", help="evaluate and log, change nothing"
     )
 
     serve_cmd = sub.add_parser("serve", help="status page only, no enforcement")
-    serve_cmd.add_argument("--port", type=int, default=ui.DEFAULT_PORT)
+    _add_page_flags(serve_cmd)
+    _add_lan_interface_flag(serve_cmd)
 
     unlock_cmd = sub.add_parser("unlock", help="the commitment layer")
     unlock_cmd.add_argument(
@@ -145,6 +155,7 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=tuple(MODE_NAMES),
         help="ignore the schedule and show this mode for every client",
     )
+    _add_unknown_device_flags(rules_cmd)
 
     sub.add_parser("doctor", help="check that enforcement is really in effect")
     sub.add_parser(
@@ -169,6 +180,70 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_commit_flag(clear_cmd)
     return parser
+
+
+def _add_page_flags(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        "--host", default=AUTO_HOST,
+        help="address for the status page. The default, auto, uses the LAN "
+             "address when there is exactly one candidate, else every "
+             "interface (logged); give the LAN address to be sure the "
+             "upstream network can't reach it",
+    )
+    command.add_argument("--port", type=int, default=ui.DEFAULT_PORT)
+
+
+def _add_lan_interface_flag(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        "--lan-interface", metavar="NAME",
+        help="the LAN-side interface (OpenWrt: br-lan). Needed by "
+             "--block-unknown-devices; with --host auto, its address is used",
+    )
+
+
+def _add_unknown_device_flags(command: argparse.ArgumentParser) -> None:
+    _add_lan_interface_flag(command)
+    command.add_argument(
+        "--block-unknown-devices", action="store_true",
+        help="during a block_all window for every client, also drop devices "
+             "the policy does not list (needs --lan-interface; see README)",
+    )
+
+
+def _unknown_devices_on(args: argparse.Namespace) -> str | None:
+    """The LAN interface to drop unknown devices on, or None.
+
+    A bad combination is logged and the option left off rather than
+    refused: refusing would stop `run`, and with it every block.
+    """
+    if not args.block_unknown_devices:
+        return None
+    interface = args.lan_interface
+    if interface is None:
+        logging.error("--block-unknown-devices needs --lan-interface; "
+                      "devices the policy does not list are NOT blocked")
+        return None
+    if not ruleset.is_safe_interface(interface):
+        logging.error("--lan-interface %r is not an interface name; devices the "
+                      "policy does not list are NOT blocked", interface)
+        return None
+    return interface
+
+
+def _resolve_host(host: str, *, lan_interface: str | None) -> str:
+    """The address the status page binds. Every interface is the fallback,
+    never silent: there the page is reachable from upstream too."""
+    if host != AUTO_HOST:
+        return host
+    found = lan.address(lan_interface)
+    if found is None:
+        logging.warning(
+            "could not tell which address is the LAN, so the status page listens "
+            "on every interface, upstream included. Pass --host <LAN address> to "
+            "narrow it")
+        return ui.DEFAULT_HOST
+    logging.info("status page address: %s (the LAN address)", found)
+    return found
 
 
 def _add_commit_flag(command: argparse.ArgumentParser) -> None:
@@ -201,16 +276,22 @@ def _make_lock(policy: Policy, paths: Paths, *, dry_run: bool = False) -> Lock:
         policy.lock,
         LockStore(paths.lock_store, dry_run=dry_run),
         audit.AuditLog(paths.audit_log, dry_run=dry_run),
+        # Waits count only during a block (lock.py's header).
+        restricted_at=functools.partial(schedule.restricted_now, policy),
     )
 
 
-def _make_enforcer(policy: Policy, paths: Paths, *, dry_run: bool) -> Enforcer:
+def _make_enforcer(
+    policy: Policy, paths: Paths, *, dry_run: bool, unknown_devices_on: str | None = None
+) -> Enforcer:
     return Enforcer(
         policy,
         nft=Nft(dry_run=dry_run),
         dns_writer=dns.BlocklistWriter(paths.dns_blocklist, dry_run=dry_run),
         lock=_make_lock(policy, paths, dry_run=dry_run),
         log=audit.AuditLog(paths.audit_log, dry_run=dry_run),
+        conntrack=Conntrack(dry_run=dry_run),
+        unknown_devices_on=unknown_devices_on,
     )
 
 
@@ -336,7 +417,9 @@ def cmd_unlock(
     return 0
 
 
-def cmd_rules(policy: Policy, paths: Paths, mode_name: str | None) -> int:
+def cmd_rules(
+    policy: Policy, paths: Paths, mode_name: str | None, *, unknown_devices_on: str | None
+) -> int:
     """Print what would be loaded, without loading it.
 
     Parity with `tidegatectl rules` on the Mac. A destructive change you
@@ -345,7 +428,8 @@ def cmd_rules(policy: Policy, paths: Paths, mode_name: str | None) -> int:
     """
     # dry_run throughout: this command must not be able to touch nft, the DNS
     # blocklist, the lock or the ledger, whatever else goes wrong.
-    enforcer = _make_enforcer(policy, paths, dry_run=True)
+    enforcer = _make_enforcer(policy, paths, dry_run=True,
+                              unknown_devices_on=unknown_devices_on)
     moment = schedule.local_now(policy)
 
     if mode_name is None:
@@ -359,7 +443,8 @@ def cmd_rules(policy: Policy, paths: Paths, mode_name: str | None) -> int:
         everyone = frozenset(policy.clients)
         blocked = everyone if mode is Mode.BLOCK_ALL else frozenset()
         soft = everyone if mode is Mode.SOFT else frozenset()
-        text = ruleset.build(policy, blocked)
+        strangers_on = unknown_devices_on if mode is Mode.BLOCK_ALL else None
+        text = ruleset.build(policy, blocked, unknown_devices_on=strangers_on)
 
     print(text)
     print(f"# blocked: {', '.join(sorted(blocked)) or 'nobody'}", file=sys.stderr)
@@ -376,8 +461,11 @@ def cmd_rules(policy: Policy, paths: Paths, mode_name: str | None) -> int:
     return 0
 
 
-def cmd_apply(policy: Policy, paths: Paths, *, commit: bool) -> int:
-    enforcer = _make_enforcer(policy, paths, dry_run=not commit)
+def cmd_apply(
+    policy: Policy, paths: Paths, *, commit: bool, unknown_devices_on: str | None = None
+) -> int:
+    enforcer = _make_enforcer(policy, paths, dry_run=not commit,
+                              unknown_devices_on=unknown_devices_on)
     result = enforcer.apply()
     if not commit:
         print(result.ruleset_text)
@@ -571,8 +659,11 @@ def cmd_run(
     *,
     tick: int,
     serve: bool,
+    host: str,
     port: int,
     dry_run: bool,
+    unknown_devices_on: str | None = None,
+    lan_interface: str | None = None,
 ) -> int:
     # Loaded once, on purpose. If the enforcer re-read the file every tick,
     # editing policy.json would be a one-step unlock that skipped the wait
@@ -583,7 +674,9 @@ def cmd_run(
     # policy doesn't need a restart while loosening one still can't be sneaked
     # in. Until then: restart the service.
     policy = _load_for_run(policy_path, paths.audit_log)
-    enforcer = _make_enforcer(policy, paths, dry_run=dry_run)
+    _log_unknown_devices(unknown_devices_on)
+    enforcer = _make_enforcer(policy, paths, dry_run=dry_run,
+                              unknown_devices_on=unknown_devices_on)
 
     stop = threading.Event()
     # Handle SIGTERM/SIGINT so a service restart exits cleanly. We deliberately
@@ -594,7 +687,10 @@ def cmd_run(
         signal.signal(sig, lambda *_: stop.set())
 
     if serve:
-        _start_status_page(policy_path, enforcer.lock, port)
+        # The enforcer's policy, not the file: an edit isn't in force until
+        # a restart, so the page must not show it as if it were.
+        _start_status_page(lambda: enforcer.policy, enforcer.lock,
+                           _resolve_host(host, lan_interface=lan_interface), port)
 
     logging.info("scheduler started (tick %ds, dry_run=%s)", tick, dry_run)
     while not stop.is_set():
@@ -624,35 +720,70 @@ def cmd_run(
     return 0
 
 
-def _start_status_page(policy_path: Path, lock: Lock, port: int) -> bool:
+def _log_unknown_devices(interface: str | None) -> None:
+    """Say at every start whether strangers are blocked. The option lives in
+    the service file, not the policy, so turning it off is not a policy
+    change the ledger would catch; this line is its record.
+
+    BYPASS: root can turn the option off with no ledger entry. Root can also
+    delete the table, so this is no new hole (docs/02 threat model).
+    """
+    if interface is None:
+        logging.info("devices the policy does not list: never blocked "
+                     "(--block-unknown-devices is off)")
+        return
+    logging.info("devices the policy does not list: blocked on %s during "
+                 "block_all windows for every client", interface)
+    problem = lan.interface_problem(interface)
+    if problem is not None:
+        logging.error("--lan-interface: %s. Unknown devices are probably NOT "
+                      "being blocked", problem)
+
+
+def _start_status_page(
+    policy_provider: Callable[[], Policy], lock: Lock | None, host: str, port: int
+) -> bool:
     """Start the status page in a thread. False, logged, if it cannot.
 
     The page is convenience; enforcement is the product. It used to be
     started with no guard, so its failure took the daemon down before the
     first apply — measured on OpenWrt, where it crashed on a missing codec.
+
+    A LAN address that won't bind (not up yet at boot) falls back to every
+    interface: for an owner without root the page is the only way to ask
+    for an unlock, and losing it would strand them in a block.
     """
-    try:
-        # The page shares the enforcer's Lock object, so a button press and the
-        # next scheduler tick can't disagree about what's granted.
-        server = ui.make_server(lambda: load(policy_path), lock=lock, port=port)
-    except Exception:
-        logging.exception(
-            "status page could not start on port %d — enforcing without it", port
-        )
+    hosts = [host] if host == ui.DEFAULT_HOST else [host, ui.DEFAULT_HOST]
+    for candidate in hosts:
+        try:
+            # The page shares the enforcer's Lock object, so a button press and
+            # the next scheduler tick can't disagree about what's granted.
+            server = ui.make_server(policy_provider, lock=lock, host=candidate, port=port)
+            break
+        except Exception:
+            logging.warning("status page could not start on %s:%d", candidate, port,
+                            exc_info=True)
+    else:
+        logging.error("status page could not start on port %d — enforcing without it",
+                      port)
         return False
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    logging.info("status page on port %d", port)
+    logging.info("status page on %s:%d", candidate, port)
     return True
 
 
-def cmd_serve(policy_path: Path, paths: Paths, *, port: int) -> int:
+def cmd_serve(
+    policy_path: Path, paths: Paths, *, host: str, port: int, lan_interface: str | None = None
+) -> int:
     policy = load(policy_path)
+    host = _resolve_host(host, lan_interface=lan_interface)
     server = ui.make_server(
         lambda: load(policy_path),
         lock=_make_lock(policy, paths),
+        host=host,
         port=port,
     )
-    print(f"status page on http://0.0.0.0:{port}  (ctrl-c to stop)")
+    print(f"status page on http://{host}:{port}  (ctrl-c to stop)")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -753,10 +884,9 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     try:
-        # `run` and `serve` take a path rather than a loaded policy: the
-        # status page re-reads it per request so edits show up, while the
-        # enforcer deliberately keeps the policy it started with (see cmd_run).
-        # The rest load once, here.
+        # `run` and `serve` take a path rather than a loaded policy: `serve`
+        # re-reads it per request, while `run` keeps the policy it started
+        # with and shows that one (see cmd_run). The rest load once, here.
         paths = Paths(args.lock_store, args.audit_log, args.dns_blocklist, args.heartbeat)
         _refuse_a_foreign_policy(args, paths)
         if args.command == "log":
@@ -767,11 +897,15 @@ def main(argv: list[str] | None = None) -> int:
                 paths,
                 tick=args.tick,
                 serve=args.serve,
+                host=args.host,
                 port=args.port,
                 dry_run=args.dry_run,
+                unknown_devices_on=_unknown_devices_on(args),
+                lan_interface=args.lan_interface,
             )
         if args.command == "serve":
-            return cmd_serve(args.policy, paths, port=args.port)
+            return cmd_serve(args.policy, paths, host=args.host, port=args.port,
+                             lan_interface=args.lan_interface)
         # Before the policy is loaded: an uninstall can be forced past a
         # damaged or missing one, and must still be recorded.
         if args.command == "record-forced":
@@ -788,9 +922,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "status":
             return cmd_status(policy, _make_lock(policy, paths))
         if args.command == "rules":
-            return cmd_rules(policy, paths, args.mode)
+            return cmd_rules(policy, paths, args.mode,
+                             unknown_devices_on=_unknown_devices_on(args))
         if args.command == "apply":
-            return cmd_apply(policy, paths, commit=args.commit)
+            return cmd_apply(policy, paths, commit=args.commit,
+                             unknown_devices_on=_unknown_devices_on(args))
         if args.command == "unlock":
             return cmd_unlock(
                 policy,

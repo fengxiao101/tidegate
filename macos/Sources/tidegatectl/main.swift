@@ -7,6 +7,7 @@
 // daemon runs as root and unattended, so a dependency is a liability for the
 // same reason the box sticks to Python's standard library.
 
+import Darwin
 import Foundation
 import TidegateCore
 
@@ -42,6 +43,9 @@ struct Options {
     /// and `run --commit` names any that are not root's alone at start-up.
     var lockStatePath = InstallPaths.lockState
     var ledgerPath = InstallPaths.ledger
+    /// User-writable request consumed by the root service. It can add a
+    /// voluntary block but never make a scheduled or locked block weaker.
+    var quickPausePath: String?
 }
 
 func parse(_ arguments: [String]) throws -> (command: String, options: Options) {
@@ -88,6 +92,7 @@ func parse(_ arguments: [String]) throws -> (command: String, options: Options) 
             options.intervalSeconds = seconds
         case "--lock-state": options.lockStatePath = try value("--lock-state")
         case "--ledger": options.ledgerPath = try value("--ledger")
+        case "--quick-pause": options.quickPausePath = try value("--quick-pause")
         case "--clients":
             // Greedy, like the box's argparse `nargs="+"`: everything up to
             // the next flag. One client is the common case; several is how you
@@ -169,6 +174,19 @@ tidegatectl \(Release.version) — macOS enforcement for the internet blocker
   trust      can anyone but root change the files we obey? [PATH...]
   pfconf     print a pf.conf with our lines added or removed (add|remove FILE)
   blocking   is a block in force? exit 0 yes, 1 no, 2 needs root
+  presence   what the gate sees: idle time, attention, and the verdict
+  report [simple|technical|json] [DAY]  the daily traffic report (root):
+             DAY is yyyy-MM-dd, default yesterday. Today's file is up to a
+             minute behind the daemon
+  pin-app APP  allow only this app bundle (in /Applications) to control the
+             daemon; restarts it. Dry run unless --commit
+  pause on|off [MINUTES]  go offline now, as the menu does (root). Dry run
+             unless --commit
+  gate ACTION  the on-demand gate: status | on | off | trust | untrust |
+             strict on|off (closed even while you are here; each new
+             connection waits about 1 s) |
+             away MINUTES (testing: treat the Mac as away; stricter only)
+             (trust/untrust: this network's router). Dry run unless --commit
   compare NEW  is NEW at least as strict as --policy, everywhere? exit 0 yes, 1 no
   record-forced  note a forced install|uninstall in the ledger (--commit)
   watchdog   enforce if the main daemon is not running. For launchd
@@ -184,6 +202,7 @@ Options:
   --clients KEY.. for `unlock request` / `unlock emergency`
   --lock-state P  commitment-layer state (default \(InstallPaths.lockState))
   --ledger PATH   audit ledger (default \(InstallPaths.ledger))
+  --quick-pause P the pause file (run/watchdog; installed: \(InstallPaths.quickPause))
   --at INSTANT    for `status` and `rules` only: evaluate at this ISO-8601
                   moment instead of now. Refused elsewhere — on `apply` it
                   would be a one-flag unlock.
@@ -362,7 +381,10 @@ func runApply(_ options: Options) throws -> Int32 {
     for problem in policyTrustProblems(options) where options.commit {
         print("WARNING  \(problem) — whoever can write it sets the schedule")
     }
-    let applied = try agent.apply(commit: options.commit)
+    let applied = try agent.apply(
+        commit: options.commit, quickPause: quickPauseInForce(options),
+        gate: GateSettings.load().enabled
+    )
     if !applied.committed {
         print(applied.ruleset, terminator: "")
         print("# dry run — nothing loaded. Re-run with --commit (as root).")
@@ -385,7 +407,7 @@ func runApply(_ options: Options) throws -> Int32 {
 
 func runDoctor(_ options: Options) throws -> Int32 {
     let agent = try makeAgent(options)
-    let checks = agent.checks()
+    let checks = agent.checks(quickPause: quickPauseInForce(options))
     let marks: [Outcome: String] = [.pass: "ok  ", .warn: "warn", .fail: "FAIL", .skip: "skip"]
     for check in checks {
         print("[\(marks[check.outcome] ?? "?")] \(check.name): \(check.detail)")
@@ -429,7 +451,10 @@ func runSelfTest(_ options: Options) throws -> Int32 {
         report = try test.run(restore: {
             // Back to whatever the schedule says, not to "no rules" — the
             // test must not become a way to unblock.
-            _ = try agent.apply(commit: true)
+            _ = try agent.apply(
+                commit: true, quickPause: quickPauseInForce(options),
+                gate: GateSettings.load().enabled
+            )
         })
     } else {
         report = try test.plan()
@@ -567,6 +592,50 @@ func scheduleDecidesBlock() -> Bool? {
 
 /// `blocking`: yes / no / unknown, for the installer's and uninstaller's
 /// gates (PfRuleset.blockInForce says why it reads two sources).
+/// Read-only: the live signals the gate opens and closes on (docs/08 §6.3).
+func runPresence() -> Int32 {
+    let idle = PresenceSensor.idleSeconds()
+    let assertions = PresenceSensor.assertions()
+    let attention = PresenceRule.attention(assertions)
+    // Unknown idle time counts as away: the gate fails closed.
+    let presence = PresenceRule.presence(
+        idleSeconds: idle ?? .infinity, attention: attention, screenLocked: false
+    )
+    print("idle:      \(idle.map { String(format: "%.1f s", $0) } ?? "unknown")")
+    print("attention: \(attention ? "yes" : "no")")
+    for assertion in assertions where PresenceRule.attention([assertion]) {
+        print("           \(assertion.type) held by \(assertion.holder.map { "\($0)" } ?? "?")")
+    }
+    print("presence:  \(presence == .present ? "present" : "away") "
+          + "(away after \(Int(PresenceRule.idleTimeoutSeconds)) s idle)")
+    return 0
+}
+
+/// `report`: the daily traffic report from the recorded files, as the menu
+/// shows it but without the AI paragraph (that runs in the user's session).
+func runReport(_ options: Options) throws -> Int32 {
+    let styles = ["simple", "technical", "json"]
+    var arguments = options.paths
+    let style = arguments.first.flatMap { styles.contains($0) ? $0 : nil } ?? "simple"
+    if arguments.first == style { arguments.removeFirst() }
+    let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Date()) ?? Date()
+    let day = arguments.first ?? TrafficRecorder.dayName(yesterday)
+    guard arguments.count <= 1, AuditReport.isDayName(day) else {
+        throw Failure("usage: tidegatectl report [simple|technical|json] [yyyy-MM-dd]")
+    }
+    guard let record = TrafficRecorder.load(day: day) else {
+        throw Failure("nothing recorded for \(day) (reading \(InstallPaths.trafficDirectory) needs root)")
+    }
+    let report = AuditReport.build(record, seenBefore: TrafficRecorder.programsSeen(before: day))
+    switch style {
+    case "technical": print(report.technicalText(), terminator: "")
+    case "json":
+        print(String(decoding: try ReportJSON.encoder(pretty: true).encode(report), as: UTF8.self))
+    default: print(report.simpleText(), terminator: "")
+    }
+    return 0
+}
+
 func runBlocking() -> Int32 {
     let persisted = try? String(contentsOfFile: InstallPaths.anchorFile, encoding: .utf8)
     guard let blocking = PfRuleset.blockInForce(persisted: persisted,
@@ -603,251 +672,9 @@ func runPaths() -> Int32 {
     return 0
 }
 
-/// Timestamped so launchd's log is readable. No logging framework: this
-/// writes to stdout and launchd captures it, which is all a daemon needs.
-func log(_ message: String) {
-    let stamp = ISO8601DateFormatter().string(from: Date())
-    print("\(stamp)  \(message)")
-    // Line-buffered when piped to a file, so a crash doesn't lose the last
-    // thing we said before it.
-    fflush(stdout)
-}
-
-/// Is this machine set up to enforce? Decides what a missing policy means.
-///
-/// The installed path, plus a pf.conf that references our anchor, says someone
-/// installed this and it was working. A policy that then goes missing means
-/// block everything (MacAgent.failClosed says why).
-///
-/// A path somebody typed is a different thing entirely. Blocking a machine
-/// because of a typo on a command line would be its own disaster, so there we
-/// refuse to start and say why.
-func isConfiguredToEnforce(_ options: Options) -> Bool {
-    guard options.policyPath == InstallPaths.policy else { return false }
-    return (try? Pfctl().configReferencesAnchor()) == true
-}
-
-/// One enforcement tick, logged only when something changed.
-/// Returns the state string so the caller can tell change from repetition.
-func tick(_ agent: MacAgent, commit: Bool) -> String {
-    do {
-        let applied = try agent.apply(commit: commit)
-        // Always logged, never deduplicated: a repair means something on this
-        // machine is removing our enforcement, and how often it happens is the
-        // interesting part.
-        if let note = applied.repaired { log("REPAIRED  \(note)") }
-        // Louder than REPAIRED: that one means a reference was missing, this
-        // one means the rules themselves were gone. Also in the ledger, so
-        // deleting this log does not erase it.
-        if let note = applied.tampered { log("TAMPERED  \(note)") }
-        var state = applied.mode.rawValue
-        // Part of the state, not an aside: if this line said only "allow" we
-        // could not tell an open hour from a spent emergency when reading the
-        // log later.
-        if let note = applied.unlockNote { state += " — \(note)" }
-        if let reason = applied.panickedWith { state = "FAILED CLOSED (\(reason))" }
-        if let reason = applied.notEnforcing { state += " — NOT ENFORCING: \(reason)" }
-        return state
-    } catch {
-        return "ERROR  tick failed: \(error)"
-    }
-}
-
-func runDaemon(_ options: Options) throws -> Int32 {
-    guard options.commit != options.dryRun else {
-        throw Failure(
-            "run needs exactly one of --commit or --dry-run. Refusing to guess: "
-            + "a daemon that is quietly not enforcing is worse than none."
-        )
-    }
-    if options.commit {
-        let problems = policyTrustProblems(options)
-        guard problems.isEmpty else {
-            throw Failure(
-                "refusing to enforce a policy that only root should be able to "
-                + "change: " + problems.map(\.description).joined(separator: "; ")
-                + ". Editing it would lift a block with no password and no wait. "
-                + "Install it with ops/install.sh, or chown root:wheel the file."
-            )
-        }
-    }
-
-    let stop = DispatchSemaphore(value: 0)
-    // Default disposition off first, or the process dies before the source
-    // ever sees the signal.
-    signal(SIGTERM, SIG_IGN)
-    signal(SIGINT, SIG_IGN)
-    let sources = [SIGTERM, SIGINT].map { number -> DispatchSourceSignal in
-        let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
-        source.setEventHandler { stop.signal() }
-        source.resume()
-        return source
-    }
-    defer { sources.forEach { $0.cancel() } }
-
-    /// Loaded once and never replaced. Re-reading the policy every tick would
-    /// make editing the file a one-step unlock, so the only way to change it
-    /// is to restart the daemon — which needs root.
-    var agent: MacAgent?
-    var lastState: String?
-    var lastPolicyError: String?
-    var hasAnnouncedStart = false
-    /// Compared against a clock nobody can set, every tick. See ClockWatch.
-    var lastClock = ClockWatch.reading()
-
-    while true {
-        let clock = ClockWatch.reading()
-        if let complaint = ClockWatch.complaint(from: lastClock, to: clock) {
-            log("CLOCK  \(complaint)")
-        }
-        lastClock = clock
-
-        if agent == nil {
-            do {
-                let loaded = try makeAgent(options)
-                agent = loaded
-                recordPolicyInForce(options)
-                if !hasAnnouncedStart {
-                    hasAnnouncedStart = true
-                    log("started: client=\(loaded.clientKey) "
-                        + "interval=\(options.intervalSeconds)s "
-                        + "mode=\(options.commit ? "enforcing" : "dry run")")
-                    // Report the anchor situation once at startup. Rules in an
-                    // unreferenced anchor are never evaluated, so starting up
-                    // quietly in that state would be the silent unblock we
-                    // have promised not to ship.
-                    // Warnings too, not only failures: a missing watchdog
-                    // blocks fine today and turns one switch into an unblock,
-                    // which is exactly the kind of thing nobody goes looking
-                    // for in a log that never mentioned it.
-                    for check in loaded.checks()
-                    where check.outcome == .fail || check.outcome == .warn {
-                        let label = check.outcome == .fail ? "PROBLEM" : "WARNING"
-                        log("\(label)  \(check.name): \(check.detail)")
-                        if !check.remedy.isEmpty { log("         -> \(check.remedy)") }
-                    }
-                }
-                if lastPolicyError != nil {
-                    log("the policy is readable again — back to the schedule")
-                    lastPolicyError = nil
-                    lastState = nil
-                }
-            } catch {
-                // Refusing to start is right when somebody pointed us at a bad
-                // path; it is wrong when the machine was already enforcing.
-                guard options.commit, isConfiguredToEnforce(options) else { throw error }
-                let message = "\(error)"
-                if message != lastPolicyError {
-                    log("PROBLEM  cannot use \(options.policyPath): \(message)")
-                    log("         blocking everything until it is readable — a policy "
-                        + "we cannot read is not permission to stop blocking")
-                    lastPolicyError = message
-                }
-                do {
-                    try MacAgent.failClosed(pfctl: Pfctl(), ledger: makeLedger(options),
-                                            reason: message)
-                } catch {
-                    log("ERROR  could not even fail closed: \(error). "
-                        + "Recover with: \(InstallPaths.recovery)")
-                }
-            }
-        }
-
-        if let agent {
-            let state = tick(agent, commit: options.commit)
-            // Only on change: a line every 30 seconds would bury the events
-            // that matter.
-            if state != lastState {
-                log("state: \(state)")
-                lastState = state
-            }
-        }
-
-        // Wake for the next window boundary if it comes before the interval.
-        var minutesUntilChange: Int?
-        if let agent {
-            minutesUntilChange = try? agent.policy.minutesUntilModeChange(for: agent.clientKey)
-        }
-        let seconds = DaemonTick.secondsUntilNextWake(
-            now: Date(),
-            minutesUntilChange: minutesUntilChange,
-            intervalSeconds: options.intervalSeconds
-        )
-        if stop.wait(timeout: .now() + .seconds(seconds)) == .success {
-            break
-        }
-    }
-
-    // Deliberately leaves the rules loaded: dropping enforcement because the
-    // daemon stopped would be a one-command unblock.
-    log("stopped (pf rules left in place; the watchdog keeps enforcing. "
-        + "To free the Mac: \(InstallPaths.recovery))")
-    return 0
-}
-
-/// Enforce if the main daemon isn't.
-///
-/// This exists because of what the research turned up: a system LaunchDaemon
-/// can be switched off in System Settings > Login Items & Extensions, possibly
-/// without a password, and macOS boots with pf disabled — so one switch plus a
-/// reboot is an unblock. A second job on a timer makes that two switches, and
-/// if only the daemon is off the block comes back within one watchdog
-/// interval.
-///
-/// It stands down while a trial expiry is armed. A safety mechanism that the
-/// watchdog could out-vote would not be one.
-func runWatchdog(_ options: Options) throws -> Int32 {
-    guard options.commit != options.dryRun else {
-        throw Failure("watchdog needs exactly one of --commit or --dry-run")
-    }
-    guard case .none = TrialExpiry.state() else {
-        log("WATCHDOG  standing down: a trial expiry is armed")
-        return 0
-    }
-    let (hasProcess, working) = MacAgent.daemonLiveness(services: Launchctl())
-    if working == true {
-        // Quiet on the happy path. A line every few minutes would bury the one
-        // time this mattered.
-        return 0
-    }
-
-    let why = hasProcess == true ? "\(MacAgent.staleDescription) (stopped or hung)" : "is not running"
-    log("WATCHDOG  \(InstallPaths.label) \(why) — enforcing in its place")
-    guard options.commit else {
-        // Say what it WOULD apply, not just that it did nothing. The question a
-        // dry run has to answer here is whether the watchdog would re-block a
-        // Mac that is legitimately unlocked — and "nothing loaded" does not
-        // answer it.
-        if let agent = try? makeAgent(options) {
-            log("WATCHDOG  dry run, would apply: \(tick(agent, commit: false))")
-        } else {
-            log("WATCHDOG  dry run, and \(options.policyPath) is unreadable — "
-                + "would block everything")
-        }
-        // Non-zero for the same reason as the commit path below: the exit code
-        // is the only thing launchd records, and "the daemon was missing" is
-        // worth recording whether or not we were allowed to act on it.
-        return 1
-    }
-    do {
-        let agent = try makeAgent(options)
-        log("WATCHDOG  state: \(tick(agent, commit: true))")
-    } catch {
-        // Same rule as the daemon: a policy we cannot read is not permission
-        // to stop blocking.
-        guard isConfiguredToEnforce(options) else { throw error }
-        log("WATCHDOG  cannot use \(options.policyPath) (\(error)) — blocking everything")
-        try MacAgent.failClosed(pfctl: Pfctl(), ledger: makeLedger(options),
-                                reason: "watchdog: \(error)")
-    }
-    return 1  // non-zero: this ran because something else was not running
-}
-
-/// The commitment layer. Mirrors the box's `tidegate unlock <action>`
-/// exactly — same actions, same rules about --clients — because someone who
-/// uses both should not have to remember which is which.
-/// `unlock`'s actions: the same set, with the same rules, as the box's
-/// `tidegate unlock <action>`.
+/// The commitment layer's actions. The same set, with the same rules about
+/// --clients, as the box's `tidegate unlock <action>`: someone who uses both
+/// should not have to remember which is which.
 enum UnlockAction: String, CaseIterable {
     case status, request, confirm, cancel, emergency
 
@@ -868,6 +695,120 @@ enum UnlockAction: String, CaseIterable {
         case .emergency: _ = try lock.emergency(scope: scope, at: moment)
         }
     }
+}
+
+/// The on-demand gate's settings (docs/08). Until the menu's authenticated
+/// control exists (docs/08 §10 step 4), this root-only command is the way to
+/// turn it on and trust a network.
+func runGate(_ options: Options) throws -> Int32 {
+    let actions = ["status", "on", "off", "trust", "untrust", "away", "strict"]
+    let takesArgument = ["away", "strict"]
+    guard let action = options.paths.first, actions.contains(action),
+          options.paths.count == (takesArgument.contains(action) ? 2 : 1) else {
+        throw Failure("gate needs one action: \(actions.joined(separator: " | ")) "
+                      + "(away takes MINUTES, strict takes on|off)")
+    }
+    var settings = GateSettings.load()
+    let router = NetworkIdentity.currentRouter()
+    switch action {
+    case "status":
+        print("gate:         \(settings.enabled ? "on" : "off")")
+        print("this network: router \(router ?? "unknown"), "
+              + (settings.trusts(router: router) ? "trusted" : "not trusted"))
+        print("trusted:      \(settings.trustedRouters.count) network(s)")
+        print("strict:       \(settings.strictWhilePresent ? "on (servers open on demand, even while you are here)" : "off")")
+        return 0
+    case "on": settings.enabled = true
+    case "off": settings.enabled = false
+    case "away":
+        guard let minutes = Double(options.paths[1]), minutes >= 0, minutes <= 60 else {
+            throw Failure("gate away takes 0 to 60 minutes (0 ends it)")
+        }
+        settings.forceAwayUntil = minutes == 0 ? nil : Date().addingTimeInterval(minutes * 60)
+    case "strict":
+        guard ["on", "off"].contains(options.paths[1]) else { throw Failure("gate strict takes on or off") }
+        settings.strictWhilePresent = options.paths[1] == "on"
+    case "trust":
+        guard let router else { throw Failure("no router found: is this Mac on a local network?") }
+        if !settings.trustedRouters.contains(router) { settings.trustedRouters.append(router) }
+    default:
+        settings.trustedRouters.removeAll { $0 == router }
+    }
+    guard options.commit else {
+        print("dry run — would save: gate \(settings.enabled ? "on" : "off")"
+              + "\(settings.strictWhilePresent ? " (strict)" : ""), "
+              + "\(settings.trustedRouters.count) trusted network(s). Add --commit (as root).")
+        return 0
+    }
+    // Root only: turning the gate off opens the internet (docs/08 §8).
+    guard geteuid() == 0 else { throw Failure("--commit needs root: the gate's settings are root's") }
+    try settings.save()
+    QuickPauseRequest.notifyService()  // load the gate rules now, not in 30 s
+    print("saved: gate \(settings.enabled ? "on" : "off"), \(settings.trustedRouters.count) trusted network(s)")
+    return 0
+}
+
+/// The quick pause from the command line, for tests and for anyone without
+/// the menu. Root-only: the file is root's (docs/09, M1).
+func runPause(_ options: Options) throws -> Int32 {
+    guard let action = options.paths.first, ["on", "off"].contains(action),
+          options.paths.count <= (action == "on" ? 2 : 1) else {
+        throw Failure("pause needs: on [MINUTES] | off")
+    }
+    var endsAt: Date?
+    if options.paths.count == 2 {
+        guard let minutes = Double(options.paths[1]), minutes > 0, minutes <= 24 * 60 else {
+            throw Failure("pause minutes must be between 0 and 1440")
+        }
+        endsAt = Date().addingTimeInterval(minutes * 60)
+    }
+    let request = QuickPauseRequest(paused: action == "on", endsAt: endsAt)
+    guard options.commit else {
+        print("dry run — would \(action == "on" ? "pause" : "resume")\(endsAt.map { " until \($0)" } ?? "")")
+        return 0
+    }
+    guard geteuid() == 0 else { throw Failure("--commit needs root") }
+    try request.write(to: InstallPaths.quickPause)
+    QuickPauseRequest.notifyService()
+    print("\(request.id.uuidString)")
+    return 0
+}
+
+/// Record which app may use the control channel (Control.swift). Setup runs
+/// it; so does re-pairing after the app is rebuilt or updated.
+func runPinApp(_ options: Options) throws -> Int32 {
+    guard (1...2).contains(options.paths.count), let given = options.paths.first else {
+        throw Failure("pin-app needs the app's path, e.g. /Applications/Tidegate.app [REQUIREMENT]")
+    }
+    let bundle = URL(fileURLWithPath: given).standardizedFileURL.resolvingSymlinksInPath().path
+    // From the menu app: its own running code's requirement. That is what is
+    // pinned, so swapping the bundle at the path cannot change it; the
+    // bundle is checked to match only as a sanity check (docs/09, M2).
+    if options.paths.count == 2 {
+        let requirement = options.paths[1]
+        try CodeIdentity.bundle(bundle, meets: requirement)
+        return try pin(requirement, commit: options.commit)
+    }
+    // By path alone (the command line): only from /Applications, which at
+    // least is not a Downloads or build folder.
+    guard bundle.hasPrefix("/Applications/"), bundle.hasSuffix(".app") else {
+        throw Failure("move the app to /Applications first: \(bundle)")
+    }
+    return try pin(CodeIdentity.designatedRequirement(ofBundle: bundle), commit: options.commit)
+}
+
+/// Pin `requirement` as the only caller the daemon accepts, and restart it.
+func pin(_ requirement: String, commit: Bool) throws -> Int32 {
+    guard commit else {
+        print("dry run — would allow: \(requirement)")
+        return 0
+    }
+    guard geteuid() == 0 else { throw Failure("--commit needs root") }
+    try AtomicFile.write(requirement + "\n", to: InstallPaths.appRequirement, mode: 0o644)
+    // The listener reads the pin when it starts.
+    _ = try? Subprocess.run("/bin/launchctl", ["kickstart", "-k", "system/\(InstallPaths.label)"])
+    print("allowed: \(requirement)")
+    return 0
 }
 
 func runUnlock(_ options: Options) throws -> Int32 {
@@ -985,6 +926,9 @@ func runLog(_ options: Options) -> Int32 {
 /// and forcing them into one shape hid a real bug in the Python CLI until it
 /// was run by hand.
 func main() -> Int32 {
+    // A pfctl that exits before reading its ruleset from our pipe would
+    // otherwise kill this process with SIGPIPE; the write's error is enough.
+    signal(SIGPIPE, SIG_IGN)
     let arguments = Array(CommandLine.arguments.dropFirst())
     do {
         let (command, options) = try parse(arguments)
@@ -1013,10 +957,15 @@ func main() -> Int32 {
         case "trust":    return runTrust(options)
         case "pfconf":   return try runPfConf(options)
         case "blocking": return runBlocking()
+        case "presence": return runPresence()
+        case "report":   return try runReport(options)
         case "compare": return try runCompare(options)
         case "record-forced": return try runRecordForced(options)
         case "watchdog": return try runWatchdog(options)
         case "unlock":   return try runUnlock(options)
+        case "gate":     return try runGate(options)
+        case "pin-app":  return try runPinApp(options)
+        case "pause":    return try runPause(options)
         case "log":      return runLog(options)
         default:
             printError("unknown command \(command)")

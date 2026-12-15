@@ -41,22 +41,10 @@ public enum ExternalProbe {
         guard FileManager.default.isExecutableFile(atPath: curlPath) else {
             return .unavailable("\(curlPath) is not there")
         }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: curlPath)
-        process.arguments = [
-            "--head", "--silent", "--output", "/dev/null",
-            "--max-time", "\(timeout)", url,
-        ]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-            process.waitUntilExit()
-        } catch {
-            return .unavailable("could not run curl: \(error.localizedDescription)")
+        let arguments = ["--head", "--silent", "--output", "/dev/null", "--max-time", "\(timeout)", url]
+        guard let result = try? Subprocess.run(curlPath, arguments) else {
+            return .unavailable("could not run curl")
         }
-        return process.terminationStatus == 0
-            ? .reachable
-            : .unreachable(exitCode: process.terminationStatus)
+        return result.status == 0 ? .reachable : .unreachable(exitCode: result.status)
     }
 }

@@ -46,7 +46,9 @@ echo "$(date -u +%FT%TZ)  TRIAL EXPIRED — removing Layer 1 enforcement" >> "$L
 # Apple's own anchors included.
 : > __ANCHOR_FILE__
 
-/bin/rm -f "$DEADLINE_FILE" __TRIAL_PLIST__
+# The status file too: left behind, the menu would read a dead service's
+# last report as "not responding" instead of "not set up".
+/bin/rm -f "$DEADLINE_FILE" __TRIAL_PLIST__ __SERVICE_STATUS__
 echo "$(date -u +%FT%TZ)  TRIAL: enforcement removed, self-destruct disarmed" >> "$LOG"
 
 # Last, because it kills this script.
