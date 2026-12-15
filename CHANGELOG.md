@@ -202,6 +202,10 @@ will be listed here.
   other arguments (which can hold passwords; `-c` code is "inline code").
   Xcode's `python3`, which runs from Xcode rather than `/usr/bin`, was
   not counted as a general tool at all; now it is.
+- **A10: a refused tool is no longer reported as having connected.** The
+  general-tool finding said "connected" for attempts the gate had refused,
+  so a blocked background download read like your own download going out
+  behind your back. Refused attempts now read "tried … Tidegate stopped it".
 - **B9: the box counts only new ledger lines.** After an append it reads
   just what was added, instead of re-reading the whole ledger (0.5 s of CPU
   at 100k lines). A replaced or shorter file is counted again from the start.

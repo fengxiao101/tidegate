@@ -720,6 +720,8 @@ _TABLE = [
     ("swift", TRAFFIC_SWIFT, "A9: code passed with -lc is recorded as a script",
      "            if isShortOptions && argument.dropFirst().contains(where: { $0 == \"c\" || $0 == \"e\" }) {",
      "            if isShortOptions && argument == \"-c\" {", "full"),
+    ("swift", AUDIT_REPORT_SWIFT, "A10: a refused tool is said to have connected",
+     "            let what = reached.isEmpty", "            let what = rows.isEmpty", "full"),
     ("swift", AUDIT_REPORT_SWIFT, "A9: Xcode's python3 is not a general tool",
      "            || (path.hasPrefix(\"/Applications/Xcode\") && path.contains(\".app/Contents/Developer/\"))",
      "", "full"),

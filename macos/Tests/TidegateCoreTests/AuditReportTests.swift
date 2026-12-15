@@ -225,6 +225,28 @@ final class AuditReportTests: XCTestCase {
         XCTAssertTrue(finding.details.contains { $0.contains("/Users/a/Library/.x/sync.py") }, "\(finding.details)")
     }
 
+    func testARefusedBackgroundToolIsATryNotAConnection() throws {
+        // A10 (VM run 3): the proof's Terminal download (yours, allowed) and
+        // its launchd download (background, refused) are both curl to the
+        // same server. The finding for the launchd one said "connected",
+        // which read as if your own download had gone out behind your back.
+        let curl = "/usr/bin/curl"
+        let yours = program("curl", kind: .apple, path: curl, signedBy: "com.apple.curl", startedByUser: true)
+        var background = program("curl", kind: .apple, path: curl, signedBy: "com.apple.curl")
+        background.runBy = "started by launchd (a background job)"
+        let report = AuditReport.build(day([
+            entry(yours, to: "93.184.216.34", away: true),
+            entry(background, to: "93.184.216.34", allowed: false, away: true),
+        ]))
+        let finding = try XCTUnwrap(report.findings.first { $0.rule == "general-tool-online" })
+        XCTAssertTrue(finding.plain.contains("tried to connect"), finding.plain)
+        XCTAssertFalse(finding.plain.contains("connected to"), finding.plain)
+        XCTAssertFalse(finding.details.contains { $0.hasPrefix("connected to:") }, "\(finding.details)")
+        XCTAssertEqual(finding.everyday, "It tried to go online without you starting it. Tidegate stopped it.")
+        XCTAssertEqual(report.findings.filter { $0.rule == "general-tool-online" }.count, 1,
+                       "your own download is not a finding")
+    }
+
     func testGapsInTheRecordAreSaid() {
         var record = day([entry(nil, count: 4)])
         record.notRecorded = 12

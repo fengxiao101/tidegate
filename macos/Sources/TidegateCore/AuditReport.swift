@@ -356,21 +356,34 @@ enum Rules {
     // R-a2: Apple's general tools (curl, nc, osascript, python3) reaching
     // the internet on their own: no unsigned binary needed. Missed entirely
     // before (review, 2026-12-15): script malware got no finding at all.
+    //
+    // Refused attempts count too: a script trying to use the internet is the
+    // finding, whether or not it got through. But they are said as tries.
+    // Saying "connected" for them made the VM's refused launchd download
+    // read as if your own Terminal download had gone out behind your back
+    // (docs/09 A10, VM run 3).
     static let generalToolOnline: Rule = { entries, _, _ in
-        let reached = entries.filter { $0.direction == .outbound && outside($0) && $0.port != 53 }
-        return grouped(reached).compactMap { program, rows in
+        let tried = entries.filter { $0.direction == .outbound && outside($0) && $0.port != 53 }
+        return grouped(tried).compactMap { program, rows in
             guard isGeneralTool(program), !program.startedByUser else { return nil }
+            let reached = rows.filter(\.allowed)
+            let servers = plural(Set(rows.map(\.remote)).count, "server", "servers")
+            let what = reached.isEmpty
+                ? "tried to connect to \(servers) without you starting it, and Tidegate stopped it"
+                : "connected to \(servers) without you starting it"
             return AuditReport.Finding(
                 level: .worthALook, rule: "general-tool-online",
-                plain: "\(AuditReport.quoted(program.name)), a general tool from macOS, connected to "
-                    + "\(plural(Set(rows.map(\.remote)).count, "server", "servers")) without you starting "
-                    + "it. Scripts left behind by unwanted software work this way; so do some "
+                plain: "\(AuditReport.quoted(program.name)), a general tool from macOS, \(what). "
+                    + "Scripts left behind by unwanted software work this way; so do some "
                     + "updaters and scheduled jobs you may have set up.",
                 details: [identity(program)]
                     + (program.runBy.map { ["run by: " + AuditReport.quoted($0, limit: 160)] } ?? [])
-                    + ["connected to: \(Rules.servers(rows))"],
+                    + (reached.isEmpty ? [] : ["connected to: \(Rules.servers(reached))"])
+                    + (reached.count == rows.count ? [] : ["refused: \(Rules.servers(rows.filter { !$0.allowed }))"]),
                 subject: everydayName(program),
-                everyday: "It went online without you starting it."
+                everyday: reached.isEmpty
+                    ? "It tried to go online without you starting it. Tidegate stopped it."
+                    : "It went online without you starting it."
             )
         }
     }
