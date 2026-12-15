@@ -17,6 +17,15 @@ public enum DaemonTick {
     /// instant, and a flood of wake-ups cannot run pfctl in a tight loop.
     public static let minimumSpacingSeconds = 1.0
 
+    /// How long to pause after a notification woke the loop: what is left
+    /// of the spacing since the last decision. Never more than the spacing:
+    /// a clock set back an hour once meant an hour's sleep, and more than 71
+    /// minutes overflowed usleep's argument and crashed (docs/09 G19).
+    public static func pauseBeforeTick(decidedAt: Date, now: Date) -> TimeInterval {
+        let sinceDecision = max(0, now.timeIntervalSince(decidedAt))
+        return max(0, minimumSpacingSeconds - sinceDecision)
+    }
+
     public static func secondsUntilNextWake(
         now: Date,
         minutesUntilChange: Int?,
@@ -57,7 +66,9 @@ public enum DaemonTick {
             minutesUntilChange: minutesUntilChange,
             intervalSeconds: intervalSeconds
         )
-        let elapsed = Int(now.timeIntervalSince(decidedAt).rounded(.down))
+        // A clock set back is no time passed: never a longer sleep than the
+        // interval itself (docs/09 G19).
+        let elapsed = Int(max(0, now.timeIntervalSince(decidedAt)).rounded(.down))
         var seconds = max(0, fromDecision - elapsed)
         for deadline in deadlines where deadline > decidedAt {
             let untilDeadline = deadline.timeIntervalSince(now)

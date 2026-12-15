@@ -64,7 +64,7 @@ public enum MenuState: Equatable, Sendable {
         }
 
         if let pending, status.requestID != pending.id {
-            let waited = now.timeIntervalSince(pending.sentAt)
+            let waited = now.secondsForExpiry(since: pending.sentAt)
             if waited < confirmTimeout {
                 return pending.pausing ? .pausing : .resuming
             }

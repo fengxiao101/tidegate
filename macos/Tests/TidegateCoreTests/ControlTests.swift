@@ -204,6 +204,17 @@ final class ControlHandlerTests: XCTestCase {
         XCTAssertEqual(wakes.value, 2, "each change wakes the loop instead of waiting 30 s")
     }
 
+    func testTheAppInFrontGoesStaleWhenTheClockIsSetBack() {
+        // G19: a report "from the future" stayed fresh for as long as the
+        // clock had been set back, so Strict kept opening servers for an app
+        // that might have quit.
+        let chrome = Signer.developer(team: "EQHXZ8M8AV", identifier: "com.google.Chrome")
+        let subject = handler(signers: [10: chrome])
+        front(subject, 10, after: 0)
+        XCTAssertEqual(subject.frontmost(now: Date(timeIntervalSince1970: 1_800_000_001)), chrome)
+        XCTAssertNil(subject.frontmost(now: Date(timeIntervalSince1970: 1_800_000_000 - 3600)))
+    }
+
     func testAQuickPauseIsWrittenWithTheMenusID() throws {
         let id = UUID()
         XCTAssertNil(call { handler().setQuickPause(true, endsAt: 0, id: id.uuidString, reply: $0) })

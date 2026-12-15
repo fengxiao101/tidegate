@@ -51,6 +51,24 @@ final class DaemonTickTests: XCTestCase {
         )
     }
 
+    func testAClockSetBackNeverMeansALongerSleep() {
+        // G19: a clock set back an hour once meant sleeping an hour.
+        XCTAssertLessThanOrEqual(
+            DaemonTick.secondsToSleep(
+                decidedAt: now, now: now.addingTimeInterval(-3600),
+                minutesUntilChange: nil, deadlines: [], intervalSeconds: 30
+            ),
+            30
+        )
+    }
+
+    func testAClockSetBackNeverMeansALongerPause() {
+        XCTAssertEqual(DaemonTick.pauseBeforeTick(decidedAt: now, now: now.addingTimeInterval(-7200)),
+                       DaemonTick.minimumSpacingSeconds, "two hours back: one second, not a crash")
+        XCTAssertEqual(DaemonTick.pauseBeforeTick(decidedAt: now, now: now.addingTimeInterval(0.25)), 0.75)
+        XCTAssertEqual(DaemonTick.pauseBeforeTick(decidedAt: now, now: now.addingTimeInterval(5)), 0)
+    }
+
     func testADeadlineThatPassedDuringTheTickMeansDecideAgainNow() {
         let pauseEnds = now.addingTimeInterval(0.2)
         XCTAssertEqual(

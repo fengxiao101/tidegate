@@ -256,7 +256,7 @@ public final class ControlHandler: NSObject, TidegateControl, @unchecked Sendabl
     /// mode opens servers for it; a stale one (app quit) opens nothing.
     public func frontmost(now: Date = Date()) -> Signer? {
         lock.lock(); defer { lock.unlock() }
-        guard let latestFrontmost, now.timeIntervalSince(latestFrontmost.at) < UserState.staleAfterSeconds
+        guard let latestFrontmost, now.secondsForExpiry(since: latestFrontmost.at) < UserState.staleAfterSeconds
         else { return nil }
         return latestFrontmost.signer
     }

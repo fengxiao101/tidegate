@@ -43,6 +43,18 @@ final class GateControllerTests: XCTestCase {
         return (GateController(sensors: sensors, gate: gate), sensors, gate)
     }
 
+    func testAClockSetBackStillRereadsTheSettings() {
+        // G19: the slow reads (settings, network) were frozen for as long
+        // as the clock had been set back, so turning the gate off or
+        // trusting a network did nothing for that long.
+        let (controller, sensors, gate) = make()
+        controller.step(now: start)
+        XCTAssertEqual(gate.trusted, true)
+        sensors.routerAddress = "de:ad:be:ef:00:01"
+        controller.step(now: start.addingTimeInterval(-3600))
+        XCTAssertEqual(gate.trusted, false, "the new network is read at once")
+    }
+
     func testOpenWhileYouAreHereClosedWhenYouLeave() {
         let (controller, sensors, gate) = make()
         controller.step(now: start)

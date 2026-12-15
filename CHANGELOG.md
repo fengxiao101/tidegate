@@ -153,6 +153,12 @@ will be listed here.
   while nothing it would lift is blocked, and dropped when that ends. The
   rule is in both pure layers and in the shared lock fixture, so the two
   cannot drift apart again.
+- **G19: a clock set back no longer freezes the gate's timers.** Held
+  rules, scan slots, slow reads (settings, network), the app in front and
+  pf's back-off now treat a backward step as time passed, so they expire or
+  refresh at once. Waits that earn something (learning an app) do not. Two
+  worse cases found on the way: the daemon slept for as long as the clock
+  had gone back, and more than 71 minutes back crashed it. Both clamped.
 
 ### Fixed (found by the first root run in a VM, by a four-part audit, and by the gap register)
 

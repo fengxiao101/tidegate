@@ -505,12 +505,12 @@ public final class TrafficCollector: @unchecked Sendable {
             recorder.add(record, program: program, away: item.away, at: item.time)
         }
         // Drops whose retry never passed are refusals.
-        for (flow, held) in dropped where now.timeIntervalSince(held.item.time) >= Self.waitSeconds {
+        for (flow, held) in dropped where now.secondsForExpiry(since: held.item.time) >= Self.waitSeconds {
             dropped[flow] = nil
             recorder.add(held.item.record, program: held.program, away: held.item.away, at: held.item.time)
         }
         lock.lock()
-        identities = identities.filter { now.timeIntervalSince($0.value.at) < Self.identityCacheSeconds }
+        identities = identities.filter { now.secondsForExpiry(since: $0.value.at) < Self.identityCacheSeconds }
         lock.unlock()
     }
 
@@ -525,7 +525,7 @@ public final class TrafficCollector: @unchecked Sendable {
 
     private func cachedIdentity(_ pid: pid_t, now: Date, identify: (pid_t) -> ProgramLabel?) -> ProgramLabel? {
         lock.lock()
-        if let cached = identities[pid], now.timeIntervalSince(cached.at) < Self.identityCacheSeconds {
+        if let cached = identities[pid], now.secondsForExpiry(since: cached.at) < Self.identityCacheSeconds {
             lock.unlock()
             return cached.label
         }

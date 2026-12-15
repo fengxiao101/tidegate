@@ -63,3 +63,18 @@ public enum ClockWatch {
             + "sudo systemsetup -getusingnetworktime"
     }
 }
+
+public extension Date {
+    /// Seconds since `earlier`, for a timer that expires or refreshes
+    /// something: a cache, a held rule, a slow read, a back-off. A clock set
+    /// back reads as long ago, so the work is due now instead of frozen for
+    /// the length of the step (docs/09 G19).
+    ///
+    /// WATCH OUT: never for a wait that EARNS something (an app learned after
+    /// five seconds in front): there a clock set back must not count as time
+    /// served, and plain `timeIntervalSince` already reads it as negative.
+    func secondsForExpiry(since earlier: Date) -> TimeInterval {
+        let elapsed = timeIntervalSince(earlier)
+        return elapsed < 0 ? .infinity : elapsed
+    }
+}

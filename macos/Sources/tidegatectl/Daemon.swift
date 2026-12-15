@@ -594,10 +594,8 @@ func runDaemon(_ options: Options) throws -> Int32 {
         // Anyone can post the wake notification. Pause briefly and fold every
         // signal that arrived into this one tick, so a flood of posts costs
         // one tick a second at most instead of a queued backlog of them.
-        let sinceDecision = Date().timeIntervalSince(decidedAt)
-        if sinceDecision < DaemonTick.minimumSpacingSeconds {
-            usleep(useconds_t((DaemonTick.minimumSpacingSeconds - sinceDecision) * 1_000_000))
-        }
+        let pause = DaemonTick.pauseBeforeTick(decidedAt: decidedAt, now: Date())
+        if pause > 0 { usleep(useconds_t(pause * 1_000_000)) }
         while wake.wait(timeout: .now()) == .success {}
         if stop.get() { break }
     }

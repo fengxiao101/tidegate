@@ -88,6 +88,8 @@ ADMIN_SWIFT = ROOT / "macos/Sources/TidegateCore/AdminCommand.swift"
 GATE_SETTINGS_SWIFT = ROOT / "macos/Sources/TidegateCore/GateSettings.swift"
 AUDIT_REPORT_SWIFT = ROOT / "macos/Sources/TidegateCore/AuditReport.swift"
 TRAFFIC_SWIFT = ROOT / "macos/Sources/TidegateCore/TrafficRecord.swift"
+CLOCK_WATCH_SWIFT = ROOT / "macos/Sources/TidegateCore/ClockWatch.swift"
+DAEMON_TICK_SWIFT = ROOT / "macos/Sources/TidegateCore/DaemonTick.swift"
 
 # (language, file, description, find, replace)
 class Mutation(NamedTuple):
@@ -662,7 +664,7 @@ _TABLE = [
      "        guard let owner = responsible(pid), owner != pid, owner > 1,",
      "        guard let owner = responsible(pid),", "full"),
     ("swift", CONTROL_SWIFT, "strict: a stale app in front keeps its servers opening",
-     "        guard let latestFrontmost, now.timeIntervalSince(latestFrontmost.at) < UserState.staleAfterSeconds",
+     "        guard let latestFrontmost, now.secondsForExpiry(since: latestFrontmost.at) < UserState.staleAfterSeconds",
      "        guard let latestFrontmost", "full"),
 
     # --- the 2026-12-15 security review -----------------------------------------
@@ -680,6 +682,14 @@ _TABLE = [
      "                && (entry.remoteAddress == nil || entry.remoteAddress == remoteAddress)", "full"),
     ("swift", SOCKETS_SWIFT, "review: a shared port names one of its holders",
      "        return pids.count == 1 ? pids.first : nil", "        return pids.first", "full"),
+    ("swift", CLOCK_WATCH_SWIFT, "G19: a clock set back freezes every expiry",
+     "        return elapsed < 0 ? .infinity : elapsed", "        return elapsed", "full"),
+    ("swift", DAEMON_TICK_SWIFT, "G19: a clock set back means a longer pause",
+     "        let sinceDecision = max(0, now.timeIntervalSince(decidedAt))",
+     "        let sinceDecision = now.timeIntervalSince(decidedAt)", "full"),
+    ("swift", DAEMON_TICK_SWIFT, "G19: a clock set back means a longer sleep",
+     "        let elapsed = Int(max(0, now.timeIntervalSince(decidedAt)).rounded(.down))",
+     "        let elapsed = Int(now.timeIntervalSince(decidedAt).rounded(.down))", "full"),
     ("swift", LOCK_SWIFT, "E7: a wait can be served before its block starts",
      "        if let restricted, !coversABlock(scope, restricted: restricted) {",
      "        if let restricted, restricted.isEmpty && false {", "full"),

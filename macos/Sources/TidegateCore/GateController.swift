@@ -135,7 +135,7 @@ public final class GateController: @unchecked Sendable {
         stepping.lock()
         defer { stepping.unlock() }
         let idle = sensors.idleSeconds()
-        let slowDue = lastSlowRead.map { now.timeIntervalSince($0) >= Self.slowReadSeconds } ?? true
+        let slowDue = lastSlowRead.map { now.secondsForExpiry(since: $0) >= Self.slowReadSeconds } ?? true
         // Unknown idle time is "away": fail closed.
         let idleForLong = (idle ?? .infinity) >= PresenceRule.idleTimeoutSeconds
         if slowDue {
@@ -148,7 +148,7 @@ public final class GateController: @unchecked Sendable {
         // The menu app's report, if fresh: a locked screen or a sleeping
         // display is away at once; a call is presence without input.
         let report = sensors.userState().flatMap {
-            now.timeIntervalSince($0.reportedAt) < UserState.staleAfterSeconds ? $0 : nil
+            now.secondsForExpiry(since: $0.reportedAt) < UserState.staleAfterSeconds ? $0 : nil
         }
         // Attention matters only once input has gone quiet; reading it then
         // costs a signature check per assertion holder, so not every 0.1 s.
@@ -180,7 +180,7 @@ public final class GateController: @unchecked Sendable {
         // Off loads no gate rules, so its tables do not exist; there is
         // nothing to write until it is on again.
         let mustWrite = next.enabled && (reassert || applied != next)
-        let backingOff = lastFailure.map { now.timeIntervalSince($0) < Self.retrySeconds } ?? false
+        let backingOff = lastFailure.map { now.secondsForExpiry(since: $0) < Self.retrySeconds } ?? false
         if !next.enabled { applied = nil }
         current = next
         lock.unlock()

@@ -214,7 +214,7 @@ public final class AwayOpener: @unchecked Sendable {
     /// result into pf if anything changed (or the last load failed).
     public func expire(now: Date = Date(), force: Bool = false) {
         lock.lock()
-        var gone = opened.filter { now.timeIntervalSince($0.value) >= Self.holdSeconds }.map(\.key)
+        var gone = opened.filter { now.secondsForExpiry(since: $0.value) >= Self.holdSeconds }.map(\.key)
         let overflow = opened.count - gone.count - Self.maximumOpen
         if overflow > 0 {
             gone += opened.filter { !gone.contains($0.key) }
@@ -262,12 +262,12 @@ public final class AwayOpener: @unchecked Sendable {
     /// the kernel's first retry (1 s) and wait for the next (3 s).
     public func scanSlotFree(now: Date = Date()) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        return lastScan.map { now.timeIntervalSince($0) >= 1 / Self.scansPerSecond } ?? true
+        return lastScan.map { now.secondsForExpiry(since: $0) >= 1 / Self.scansPerSecond } ?? true
     }
 
     private func takeScanSlot(_ now: Date) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        if let lastScan, now.timeIntervalSince(lastScan) < 1 / Self.scansPerSecond { return false }
+        if let lastScan, now.secondsForExpiry(since: lastScan) < 1 / Self.scansPerSecond { return false }
         lastScan = now
         return true
     }

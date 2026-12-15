@@ -137,6 +137,23 @@ final class AwayGateTests: XCTestCase {
         XCTAssertTrue(table.servers.isEmpty, "loaded again at the next expiry")
     }
 
+    func testAClockSetBackStillExpiresRulesAndFreesScans() {
+        // G19: with plain elapsed time, a clock set back an hour kept every
+        // rule open and refused every scan for that hour.
+        let table = FakeAwayRules()
+        let opener = AwayOpener(rules: table)
+        _ = opener.handle([attempt(5000)], context: away(known(dropbox)), now: start,
+                          scan: { [self.socket(10, 5000)] }, attribute: { _ in Parties(Program(signer: self.dropbox)) })
+        XCTAssertFalse(table.rules.isEmpty)
+        let earlier = start.addingTimeInterval(-3600)
+        opener.expire(now: earlier)
+        XCTAssertTrue(table.rules.isEmpty, "the rule's time is up, not frozen for an hour")
+        let outcomes = opener.handle([attempt(6000)], context: away(known(dropbox)), now: earlier,
+                                     scan: { [self.socket(11, 6000)] },
+                                     attribute: { _ in Parties(Program(signer: self.dropbox)) })
+        XCTAssertEqual(outcomes.count, 1, "the scan slot is free, so the attempt is decided")
+    }
+
     func testARuleNamesOneConnectionNotAServer() {
         // Review, 2026-12-15: an address opened for a trusted app was open to
         // every program. Now only that app's own connection is let through.
