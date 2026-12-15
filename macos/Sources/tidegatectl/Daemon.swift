@@ -85,7 +85,7 @@ func degradeGate() {
     let pf = Pfctl()
     do {
         try pf.setGate(open: true)
-        try pf.setLocalNetwork(trusted: GateSettings.load().trusts(router: NetworkIdentity.currentRouter()))
+        try pf.setLocalNetwork(trusted: GateSettings.load().trusts(NetworkIdentity.current()))
         let resolvers = NetworkIdentity.resolvers()
         try pf.setResolvers(resolvers.isEmpty ? PfRuleset.gateOpenAddresses : resolvers)
         log("WATCHDOG  gate held open: the daemon that tracks presence is not running; incoming stays blocked")

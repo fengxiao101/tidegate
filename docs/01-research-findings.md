@@ -1190,3 +1190,23 @@ For gap G14: `17.0.0.0/8` was open to every program.
 - **`/System/Library` and `/usr/libexec` are on the sealed system volume**,
   read-only since macOS 11, so a program found there with an Apple
   signature is part of macOS. General tools are in `/usr/bin` and `/bin`.
+
+## 25. Reading which Wi-Fi network this is (2026-12-15)
+
+For gap G20: a trusted network was recognised by its router's hardware
+address alone.
+
+- **`ipconfig getsummary en0`, as an ordinary user on macOS 27.2,** shows
+  `SSID : <redacted>`, `BSSID : <redacted>` and `NetworkID : <redacted>`,
+  but `Security : WPA2_PSK` and `InterfaceType : WiFi` in the clear
+  (measured 2026-12-15). `networksetup -getairportnetwork en0` says "You are
+  not associated with an AirPort network", and the `State:/Network/
+  Interface/en0/AirPort` key in `scutil` has an empty `SSID_STR`.
+- **The redaction is deliberate since macOS 15**: Wi-Fi names go only to
+  apps granted Location permission. `sudo ipconfig sethidewifiinfo 0` turns
+  it off machine-wide
+  ([Jamf community](https://community.jamf.com/general-discussions-2/how-to-get-the-mac-current-connected-wifi-ssid-name-58738),
+  read 2026-12-15). Tidegate does not do that: it would weaken a privacy
+  protection for every program on the Mac.
+- So the fingerprint is router address + security type + name when shown.
+  Whether root sees the name is a VM measurement.

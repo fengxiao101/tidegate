@@ -5,7 +5,7 @@ private final class FakeSensors: GateSensors, @unchecked Sendable {
     var idle: Double? = 0
     var watching = false
     var routerAddress: String? = "80:02:9c:66:9e:ee"
-    var current = GateSettings(enabled: true, trustedRouters: ["80:02:9c:66:9e:ee"])
+    var current = GateSettings(enabled: true, trustedNetworks: [NetworkFingerprint(router: "80:02:9c:66:9e:ee", security: "WPA2_PSK")])
     var attentionReads = 0
     var resolverList = ["192.168.1.1"]
     var report: UserState?
@@ -16,7 +16,7 @@ private final class FakeSensors: GateSensors, @unchecked Sendable {
     func userState() -> UserState? { report }
     func idleSeconds() -> Double? { idle }
     func attention() -> Bool { attentionReads += 1; return watching }
-    func router() -> String? { routerAddress }
+    func network() -> NetworkFingerprint? { routerAddress.map { NetworkFingerprint(router: $0, security: "WPA2_PSK") } }
     func settings() -> GateSettings { current }
 }
 

@@ -144,6 +144,10 @@ will be listed here.
   the sealed `/System/Library` or `/usr/libexec`. `curl`, `python3` and
   unsigned code are refused. Apple's IPv6 block (`2620:149::/32`) is
   recognised too; on IPv6 networks the old rule never applied.
+- **G20: copying a router's hardware address no longer earns trust.** A
+  trusted network must also match its Wi-Fi security, and its name when
+  macOS shows it, so an open hotspot or someone else's network cannot pose
+  as home. Networks trusted before this are offered for trust again.
 
 ### Fixed (found by the first root run in a VM, by a four-part audit, and by the gap register)
 

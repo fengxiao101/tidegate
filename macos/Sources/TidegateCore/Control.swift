@@ -216,7 +216,7 @@ public final class ControlHandler: NSObject, TidegateControl, @unchecked Sendabl
 
     private let paths: Paths
     private let wake: @Sendable () -> Void
-    private let router: @Sendable () -> String?
+    private let network: @Sendable () -> NetworkFingerprint?
     private let signer: @Sendable (pid_t) -> Signer?
     private let reports: @Sendable (String) -> AuditReport?
     private let lock = NSLock()
@@ -231,7 +231,7 @@ public final class ControlHandler: NSObject, TidegateControl, @unchecked Sendabl
     public init(
         paths: Paths = Paths(),
         wake: @escaping @Sendable () -> Void,
-        router: @escaping @Sendable () -> String? = NetworkIdentity.currentRouter,
+        network: @escaping @Sendable () -> NetworkFingerprint? = NetworkIdentity.current,
         signer: @escaping @Sendable (pid_t) -> Signer? = CodeIdentity.signer(pid:),
         reports: @escaping @Sendable (String) -> AuditReport? = { _ in nil },
         idleSeconds: @escaping @Sendable () -> Double? = PresenceSensor.idleSeconds,
@@ -241,7 +241,7 @@ public final class ControlHandler: NSObject, TidegateControl, @unchecked Sendabl
         self.caller = caller
         self.paths = paths
         self.wake = wake
-        self.router = router
+        self.network = network
         self.signer = signer
         self.reports = reports
         self.known = KnownApps.load(from: paths.knownApps)
@@ -284,13 +284,10 @@ public final class ControlHandler: NSObject, TidegateControl, @unchecked Sendabl
 
     public func trustCurrentNetwork(_ trust: Bool, reply: @escaping @Sendable (String?) -> Void) {
         if let refusal = refusal(weakens: trust) { return reply(refusal) }
-        guard let router = router() else {
-            return reply("This Mac is not on a network whose router can be identified.")
+        guard let network = network() else {
+            return reply("This Mac is not on a network Tidegate can recognise.")
         }
-        changeSettings(reply) { settings in
-            settings.trustedRouters.removeAll { $0 == router }
-            if trust { settings.trustedRouters.append(router) }
-        }
+        changeSettings(reply) { $0.setTrust(trust, for: network) }
     }
 
     public func setQuickPause(_ paused: Bool, endsAt: Double, id: String,

@@ -36,7 +36,7 @@ public struct UserState: Codable, Equatable, Sendable {
 public protocol GateSensors {
     func idleSeconds() -> Double?
     func attention() -> Bool
-    func router() -> String?
+    func network() -> NetworkFingerprint?
     func settings() -> GateSettings
     func resolvers() -> [String]
     func userState() -> UserState?
@@ -54,7 +54,7 @@ public struct LiveGateSensors: GateSensors {
     public init(userState: @escaping @Sendable () -> UserState? = { nil }) { reported = userState }
     public func idleSeconds() -> Double? { PresenceSensor.idleSeconds() }
     public func attention() -> Bool { PresenceRule.attention(PresenceSensor.assertions()) }
-    public func router() -> String? { NetworkIdentity.currentRouter() }
+    public func network() -> NetworkFingerprint? { NetworkIdentity.current() }
     public func settings() -> GateSettings { GateSettings.load() }
     public func resolvers() -> [String] { NetworkIdentity.resolvers() }
     public func userState() -> UserState? { reported() }
@@ -107,7 +107,7 @@ public final class GateController: @unchecked Sendable {
     private var cachedAttention = false
     private var wasIdleForLong = false
     private var lastFailure: Date?
-    private var cachedRouter: String?
+    private var cachedNetwork: NetworkFingerprint?
     private var cachedSettings = GateSettings()
     private var cachedResolvers: [String] = []
 
@@ -140,7 +140,7 @@ public final class GateController: @unchecked Sendable {
         let idleForLong = (idle ?? .infinity) >= PresenceRule.idleTimeoutSeconds
         if slowDue {
             cachedSettings = sensors.settings()
-            cachedRouter = sensors.router()
+            cachedNetwork = sensors.network()
             cachedResolvers = sensors.resolvers()
             cachedSystemLock = sensors.systemScreenLocked()
             lastSlowRead = now
@@ -170,7 +170,7 @@ public final class GateController: @unchecked Sendable {
         // Strict keeps it closed even for you: each server is then opened on
         // demand, like while away, for the app in front (AwayGate.swift).
         next.open = next.enabled && next.presence == .present && !next.strict
-        next.trustedNetwork = next.enabled && cachedSettings.trusts(router: cachedRouter)
+        next.trustedNetwork = next.enabled && cachedSettings.trusts(cachedNetwork)
         next.resolversUnknown = cachedResolvers.isEmpty
         next.resolvers = cachedResolvers.isEmpty ? PfRuleset.gateOpenAddresses : cachedResolvers
 

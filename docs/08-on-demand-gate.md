@@ -252,9 +252,10 @@ What it adds:
 ## 7. Trusted networks
 
 The local network is open (R2) only on networks you mark as trusted, such as
-home or work. A network is identified by its router's hardware address.
-The design adds its name too, so a device copying the address is not
-enough; that is not built yet (docs/09, G20). New networks start
+home or work. A network is identified by its router's hardware address, its
+Wi-Fi security, and its Wi-Fi name when macOS shows it (since 2026-12-15).
+The address alone can be copied by any device; joining a secured network
+of the same name needs its password too (docs/09, G20). New networks start
 untrusted: the local network is treated like the internet. The first time
 on a network you have used before, the menu offers "Trust this network?"
 once. That is the only question the gate ever asks.
@@ -339,6 +340,7 @@ By hand, or by reading logs:
 - That a download and a call survive the gate closing.
 - AirDrop and a LAN printer with the gate on.
 - Whether root can read the ARP table, or relies on the IPv6 fallback (G2).
+- Whether root reads the Wi-Fi name in `ipconfig getsummary` (G20).
 - The XPC channel under launchd, and "Pair" after a rebuild (G11).
 - Strict (§6.5, gap S1): browse in Safari and Chrome with it on, and time
   page loads against it off.

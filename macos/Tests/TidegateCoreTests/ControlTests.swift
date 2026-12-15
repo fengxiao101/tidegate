@@ -177,7 +177,7 @@ final class ControlHandlerTests: XCTestCase {
                          caller: Caller = Caller(atScreen: true, isAdministrator: true)) -> ControlHandler {
         let wakes = self.wakes
         return ControlHandler(paths: paths, wake: { wakes.add() },
-                              router: { "80:02:9c:66:9e:ee" }, signer: { signers[$0] },
+                              network: { NetworkFingerprint(router: "80:02:9c:66:9e:ee", security: "WPA2_PSK") }, signer: { signers[$0] },
                               idleSeconds: { idle }, caller: { caller })
     }
 
@@ -200,7 +200,7 @@ final class ControlHandlerTests: XCTestCase {
         XCTAssertNil(call { subject.trustCurrentNetwork(true, reply: $0) })
         let saved = GateSettings.load(from: paths.gateSettings)
         XCTAssertTrue(saved.enabled)
-        XCTAssertEqual(saved.trustedRouters, ["80:02:9c:66:9e:ee"])
+        XCTAssertEqual(saved.trustedNetworks, [NetworkFingerprint(router: "80:02:9c:66:9e:ee", security: "WPA2_PSK")])
         XCTAssertEqual(wakes.value, 2, "each change wakes the loop instead of waiting 30 s")
     }
 
@@ -232,7 +232,7 @@ final class ControlHandlerTests: XCTestCase {
         XCTAssertNotNil(call { standard.setStrict(false, reply: $0) })
         XCTAssertNotNil(call { standard.trustCurrentNetwork(true, reply: $0) })
         let saved = GateSettings.load(from: paths.gateSettings)
-        XCTAssertTrue(saved.enabled && saved.strictWhilePresent && saved.trustedRouters.isEmpty,
+        XCTAssertTrue(saved.enabled && saved.strictWhilePresent && saved.trustedNetworks.isEmpty,
                       "the refused changes were not saved")
         let answer = Answer()
         standard.auditReport(day: "2026-12-14") { data, message in answer.set(data == nil ? message : nil) }

@@ -2,9 +2,14 @@
 // user trusts. Root-owned, because turning the gate off opens the internet:
 // a user-level process must not be able to write it (docs/08 §8).
 //
-// NetworkIdentity — which network this Mac is on, by its router's hardware
-// address. Not the Wi-Fi name: anyone can name a hotspot "Home", and macOS
-// 14+ hides Wi-Fi names from background services anyway.
+// NetworkIdentity — which network this Mac is on: its router's hardware
+// address, the Wi-Fi security, and the Wi-Fi name when macOS shows it
+// (docs/08 §7). The address alone can be copied by any device (G20); a
+// secured network's name and security also need its password to join.
+//
+// GOTCHA: macOS 15+ hides the Wi-Fi name from processes without Location
+// permission ("<redacted>"). The security type is not hidden. Whether root
+// sees the name is VM-TEST; if not, router and security decide.
 
 import Darwin
 import Foundation
@@ -14,8 +19,7 @@ public struct GateSettings: Codable, Equatable, Sendable {
 
     public var version = GateSettings.currentVersion
     public var enabled: Bool
-    /// Router hardware addresses, lower-case and zero-padded ("80:02:9c:…").
-    public var trustedRouters: [String]
+    public var trustedNetworks: [NetworkFingerprint]
     /// docs/08 §12: hold back even known apps while you are away.
     public var strictAway: Bool
     /// Testing only (`tidegatectl gate away MINUTES`, root): treat the Mac as
@@ -27,16 +31,16 @@ public struct GateSettings: Codable, Equatable, Sendable {
     /// a second on each new connection, which the menu warns about first.
     public var strictWhilePresent: Bool
 
-    public init(enabled: Bool = false, trustedRouters: [String] = [], strictAway: Bool = false,
+    public init(enabled: Bool = false, trustedNetworks: [NetworkFingerprint] = [], strictAway: Bool = false,
                 strictWhilePresent: Bool = false) {
         self.enabled = enabled
-        self.trustedRouters = trustedRouters
+        self.trustedNetworks = trustedNetworks
         self.strictAway = strictAway
         self.strictWhilePresent = strictWhilePresent
     }
 
     enum CodingKeys: String, CodingKey {
-        case version, enabled, trustedRouters, strictAway, forceAwayUntil, strictWhilePresent
+        case version, enabled, trustedNetworks, strictAway, forceAwayUntil, strictWhilePresent
     }
 
     /// Written out so a file from before a setting existed still reads: a
@@ -45,7 +49,10 @@ public struct GateSettings: Codable, Equatable, Sendable {
         let keys = try decoder.container(keyedBy: CodingKeys.self)
         version = try keys.decode(Int.self, forKey: .version)
         enabled = try keys.decode(Bool.self, forKey: .enabled)
-        trustedRouters = try keys.decode([String].self, forKey: .trustedRouters)
+        // Files from before 2026-12-15 list `trustedRouters`, addresses only.
+        // Those are dropped, not carried over: an address alone is the hole
+        // G20 closes. The network is offered for trust again (stricter).
+        trustedNetworks = try keys.decodeIfPresent([NetworkFingerprint].self, forKey: .trustedNetworks) ?? []
         strictAway = try keys.decode(Bool.self, forKey: .strictAway)
         forceAwayUntil = try keys.decodeIfPresent(Date.self, forKey: .forceAwayUntil)
         strictWhilePresent = try keys.decodeIfPresent(Bool.self, forKey: .strictWhilePresent) ?? false
@@ -70,23 +77,79 @@ public struct GateSettings: Codable, Equatable, Sendable {
         try AtomicFile.writeJSON(self, to: path, mode: 0o644)
     }
 
-    public func trusts(router: String?) -> Bool {
-        guard let router else { return false }
-        return trustedRouters.contains(router)
+    public func trusts(_ network: NetworkFingerprint?) -> Bool {
+        guard let network else { return false }
+        return trustedNetworks.contains { $0.matches(network) }
+    }
+
+    /// Trust or stop trusting the network the Mac is on. Stopping removes
+    /// every entry for its router: the stricter reading of "this network".
+    public mutating func setTrust(_ trust: Bool, for network: NetworkFingerprint) {
+        trustedNetworks.removeAll { $0.router == network.router }
+        if trust { trustedNetworks.append(network) }
+    }
+}
+
+/// What a trusted network must match.
+public struct NetworkFingerprint: Codable, Hashable, Sendable {
+    /// The router's hardware address, lower-case, zero-padded ("80:02:9c:…").
+    public var router: String
+    /// Wi-Fi security as macOS names it ("WPA2_PSK", "WPA3_SAE", "NONE"),
+    /// or "wired".
+    public var security: String
+    /// The Wi-Fi name, when macOS shows it to this process.
+    public var name: String?
+
+    public static let wired = "wired"
+
+    public init(router: String, security: String, name: String? = nil) {
+        self.router = router
+        self.security = security
+        self.name = name
+    }
+
+    /// Same router and security, and the same name if one was recorded. A
+    /// name recorded but unreadable now does not match: fail closed.
+    public func matches(_ current: NetworkFingerprint) -> Bool {
+        router == current.router && security == current.security
+            && (name == nil || name == current.name)
     }
 }
 
 public enum NetworkIdentity {
-    /// The current default router's hardware address, or nil (no network,
-    /// or a VPN that owns the default route: both untrusted).
-    public static func currentRouter() -> String? {
+    /// The network the Mac is on, or nil (no network, a VPN that owns the
+    /// default route, or Wi-Fi whose security cannot be read: all untrusted).
+    public static func current() -> NetworkFingerprint? {
+        guard let (router, interface) = currentRouter() else { return nil }
+        return fingerprint(router: router, summary: run("/usr/sbin/ipconfig", ["getsummary", interface]))
+    }
+
+    /// From `ipconfig getsummary IF`, whose top-level lines are indented two
+    /// spaces: "  InterfaceType : WiFi", "  Security : WPA2_PSK",
+    /// "  SSID : <redacted>".
+    static func fingerprint(router: String, summary: String) -> NetworkFingerprint? {
+        var fields: [String: String] = [:]
+        for line in summary.split(separator: "\n") where line.hasPrefix("  ") && !line.hasPrefix("   ") {
+            let parts = line.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            if parts.count == 2 { fields[parts[0]] = parts[1] }
+        }
+        guard fields["InterfaceType"] == "WiFi" else {
+            return NetworkFingerprint(router: router, security: NetworkFingerprint.wired)
+        }
+        guard let security = fields["Security"], !security.isEmpty else { return nil }
+        let name = fields["SSID"].flatMap { $0.isEmpty || $0 == "<redacted>" ? nil : $0 }
+        return NetworkFingerprint(router: router, security: security, name: name)
+    }
+
+    /// The default router's hardware address and the interface it is on.
+    static func currentRouter() -> (router: String, interface: String)? {
         if let route = defaultGateway(fromRoute: run("/sbin/route", ["-n", "get", "default"])),
            // GOTCHA: the router's ARP entry is scoped to its interface;
            // `arp -n <ip>` without `-i` finds it only some of the time.
            let address = hardwareAddress(fromARP: run(
                "/usr/sbin/arp", ["-n", "-i", route.interface, route.gateway]
            )) {
-            return address
+            return (address, route.interface)
         }
         // GOTCHA: a process without macOS's Local Network permission sees an
         // empty ARP table (measured 2026-12-14: arp from a fresh binary said
@@ -95,7 +158,18 @@ public enum NetworkIdentity {
         // address, which gives the same identifier. Whether the root daemon is
         // affected at all: VM-TEST (docs/08 §11).
         let route6 = run("/sbin/route", ["-n", "get", "-inet6", "default"])
-        return hardwareAddress(fromLinkLocal: linkLocalGateway(fromRoute: route6))
+        guard let address = hardwareAddress(fromLinkLocal: linkLocalGateway(fromRoute: route6)),
+              let interface = routeField("interface", in: route6),
+              interface.allSatisfy({ $0.isLetter || $0.isNumber }) else { return nil }
+        return (address, interface)
+    }
+
+    static func routeField(_ name: String, in output: String) -> String? {
+        for line in output.split(separator: "\n") {
+            let parts = line.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            if parts.count == 2, parts[0] == name, !parts[1].isEmpty { return parts[1] }
+        }
+        return nil
     }
 
     /// The name servers macOS is using now, from `scutil --dns`. Addresses

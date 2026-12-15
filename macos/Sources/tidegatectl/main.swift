@@ -709,13 +709,13 @@ func runGate(_ options: Options) throws -> Int32 {
                       + "(away takes MINUTES, strict takes on|off)")
     }
     var settings = GateSettings.load()
-    let router = NetworkIdentity.currentRouter()
+    let network = NetworkIdentity.current()
     switch action {
     case "status":
         print("gate:         \(settings.enabled ? "on" : "off")")
-        print("this network: router \(router ?? "unknown"), "
-              + (settings.trusts(router: router) ? "trusted" : "not trusted"))
-        print("trusted:      \(settings.trustedRouters.count) network(s)")
+        print("this network: " + (network.map(describe) ?? "unknown") + ", "
+              + (settings.trusts(network) ? "trusted" : "not trusted"))
+        print("trusted:      \(settings.trustedNetworks.count) network(s)")
         print("strict:       \(settings.strictWhilePresent ? "on (servers open on demand, even while you are here)" : "off")")
         return 0
     case "on": settings.enabled = true
@@ -729,23 +729,27 @@ func runGate(_ options: Options) throws -> Int32 {
         guard ["on", "off"].contains(options.paths[1]) else { throw Failure("gate strict takes on or off") }
         settings.strictWhilePresent = options.paths[1] == "on"
     case "trust":
-        guard let router else { throw Failure("no router found: is this Mac on a local network?") }
-        if !settings.trustedRouters.contains(router) { settings.trustedRouters.append(router) }
+        guard let network else { throw Failure("no network Tidegate can recognise: is this Mac on a local network?") }
+        settings.setTrust(true, for: network)
     default:
-        settings.trustedRouters.removeAll { $0 == router }
+        if let network { settings.setTrust(false, for: network) }
     }
     guard options.commit else {
         print("dry run — would save: gate \(settings.enabled ? "on" : "off")"
               + "\(settings.strictWhilePresent ? " (strict)" : ""), "
-              + "\(settings.trustedRouters.count) trusted network(s). Add --commit (as root).")
+              + "\(settings.trustedNetworks.count) trusted network(s). Add --commit (as root).")
         return 0
     }
     // Root only: turning the gate off opens the internet (docs/08 §8).
     guard geteuid() == 0 else { throw Failure("--commit needs root: the gate's settings are root's") }
     try settings.save()
     QuickPauseRequest.notifyService()  // load the gate rules now, not in 30 s
-    print("saved: gate \(settings.enabled ? "on" : "off"), \(settings.trustedRouters.count) trusted network(s)")
+    print("saved: gate \(settings.enabled ? "on" : "off"), \(settings.trustedNetworks.count) trusted network(s)")
     return 0
+}
+
+private func describe(_ network: NetworkFingerprint) -> String {
+    "router \(network.router), \(network.security)" + (network.name.map { ", \"\($0)\"" } ?? "")
 }
 
 /// The quick pause from the command line, for tests and for anyone without
