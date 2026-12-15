@@ -9,6 +9,7 @@ This page points to the detailed document for a particular task or question.
 |---|---|
 | Understand the project | [Project README](../README.md) |
 | Understand what Tidegate is for now: the on-demand gate | [The on-demand gate](08-on-demand-gate.md) |
+| Learn the technologies it is built from (pf, DNS, launchd, code signing…) | [Concepts](10-concepts.md) |
 | See every known gap that is not fixed yet | [Open gaps](09-open-gaps.md) |
 | See what has actually been tested | [Verification](verification.md) |
 | Try or install the Mac engine safely | [Installing safely](03-installing-safely.md) |
@@ -24,7 +25,15 @@ This page points to the detailed document for a particular task or question.
 What Tidegate is for: an internet connection that is closed until something
 you are doing needs it. Why the project changed purpose, which self-control
 features stay in the engine, what the gate protects against and what it does
-not, the two engines (pf, then Network Extension), and the build phases.
+not, how it is built on pf and a root daemon rather than Apple's Network
+Extension, and the build phases.
+
+### [Concepts](10-concepts.md)
+
+Every technology Tidegate is built from, in plain words: networking basics,
+pf, launchd and daemons, XPC, code signing, the Swift and Python tooling and
+the box's Linux pieces. Each section has read-only commands to see it on your
+own Mac, and the page ends with a suggested learning order.
 
 ### [Architecture, threat model, and design history](02-architecture-and-plan.md)
 
