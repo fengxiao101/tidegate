@@ -69,7 +69,9 @@ public struct PflogRecord: Equatable, Sendable {
     public var watchedAttempt: BlockedAttempt? {
         guard action == .pass, remotePort != 53 else { return nil }
         switch Destination.of(destination) {
-        case .internet, .appleNetwork: return newConnectionOut
+        // A VPN's shared range is gated like the internet (not in
+        // PfRuleset.privateRanges), so it is watched like it.
+        case .internet, .appleNetwork, .sharedAddressSpace: return newConnectionOut
         case .loopback, .linkLocal, .localNetwork: return nil
         }
     }
