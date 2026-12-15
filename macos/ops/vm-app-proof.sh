@@ -36,6 +36,9 @@ JOB=app.tidegate.prooftest   # launchd jobs: how malware runs, not from you
 JOBS_FILE=/var/tmp/tidegate-proof-jobs   # every job's label, for cleanup
 STOPPED=/var/db/tidegate/stopped.json
 KNOWN=/var/db/tidegate/known-apps.json
+# While it exists, the daemon logs who each connection was judged as, on
+# the gate's side and the report's (docs/09 A10). Root-only; off at cleanup.
+DEBUG_FLAG=/var/db/tidegate/debug-attribution
 
 [[ "$(sysctl -n kern.hv_vmm_present 2>/dev/null)" == 1 ]] \
     || { echo "refusing: this is not a virtual machine" >&2; exit 2; }
@@ -43,6 +46,7 @@ KNOWN=/var/db/tidegate/known-apps.json
 [[ -x "$CTL" && -r "$STATUS" ]] || { echo "Tidegate is not set up here: run Set Up in the app first" >&2; exit 2; }
 
 : > "$LOG"
+touch "$DEBUG_FLAG"
 LOG_START=$(( $(wc -l < /var/log/tidegate.log 2>/dev/null || echo 0) + 1 ))   # this run's lines only
 since_start() { tail -n +"$LOG_START" /var/log/tidegate.log 2>/dev/null; }
 FAILED=0
@@ -115,7 +119,7 @@ SERVER=$!
 cleanup() {
     kill $SERVER 2>/dev/null
     while read -r label; do stop_job "$label"; done < "$JOBS_FILE" 2>/dev/null
-    rm -f "$JOBS_FILE"
+    rm -f "$JOBS_FILE" "$DEBUG_FLAG"
     "$CTL" gate watch 0 --commit >/dev/null 2>&1
     "$CTL" gate remote off --commit >/dev/null 2>&1
     "$CTL" gate strict off --commit >/dev/null 2>&1
