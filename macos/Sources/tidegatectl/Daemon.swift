@@ -232,16 +232,32 @@ final class GateLog: @unchecked Sendable {
     private var linesThisMinute = 0
     private var unlogged = 0
 
-    func record(_ outcomes: [AwayOpener.Outcome], present: Bool, now: Date = Date()) {
+    func record(_ outcomes: [AwayOpener.Outcome], present: Bool, awaySince: Date? = nil, now: Date = Date()) {
         // "strict" while you are here, "away" otherwise.
         let mode = present ? "strict" : "away"
+        let debugging = FileManager.default.fileExists(atPath: InstallPaths.debugAttribution)
         for outcome in outcomes {
+            if debugging { log("ATTRIB gate " + Self.attribution(outcome, awaySince: awaySince)) }
             guard let verdict = outcome.verdict else { continue }
             if !verdict.allowed { lock.lock(); _blockedUnknown += 1; lock.unlock() }
             guard mayLog(now) else { continue }
             let target = "\(outcome.attempt.remoteAddress):\(outcome.attempt.remotePort)"
             log("GATE  \(mode): \(verdict.allowed ? "opened" : "refused") \(target) (\(verdict.reason.rawValue))")
         }
+    }
+
+    /// Who the gate judged an attempt as, for comparing with the report's
+    /// label of the same connection (docs/09 A10).
+    static func attribution(_ outcome: AwayOpener.Outcome, awaySince: Date?) -> String {
+        let attempt = outcome.attempt
+        func side(_ program: Program) -> String {
+            "\(program.signer.family)[\(program.startedByUser ? "you" : "background")]"
+        }
+        let parties = outcome.parties.map { "app=\(side($0.app)) process=\(side($0.process))" } ?? "no owner"
+        return "\(attempt.transport) :\(attempt.localPort) -> \(attempt.remoteAddress):\(attempt.remotePort) "
+            + "pid=\(outcome.pid.map(String.init) ?? "none") \(parties) "
+            + "verdict=\(outcome.verdict.map { "\($0.allowed ? "open" : "refuse") \($0.reason.rawValue)" } ?? "none") "
+            + "awaySince=\(awaySince.map { ISO8601DateFormatter().string(from: $0) } ?? "nil")"
     }
 
     private func mayLog(_ now: Date) -> Bool {
@@ -456,7 +472,7 @@ func runDaemon(_ options: Options) throws -> Int32 {
             let batch = attempts.drain()
             if !batch.isEmpty {
                 let outcomes = judge(batch, state, watching: false)
-                gateLog.record(outcomes, present: state.presence == .present)
+                gateLog.record(outcomes, present: state.presence == .present, awaySince: state.awaySince)
                 stopped.note(outcomes, wouldHave: false)
             }
         } else if judgingWatch && away.scanSlotFree() {
@@ -484,6 +500,14 @@ func runDaemon(_ options: Options) throws -> Int32 {
         // pause or a schedule replaces them, and records nothing.
         recorder.tick(enabled: state.enabled && gateRules.loaded, open: state.open, at: Date())
         let known = control.knownApps
+        // A10 debugging: the report's side of each label, beside the gate's.
+        if FileManager.default.fileExists(atPath: InstallPaths.debugAttribution) {
+            let away = state.awaySince.map { ISO8601DateFormatter().string(from: $0) } ?? "nil"
+            let suffix = " known=\(known.count) awaySince=\(away)"
+            traffic.trace = { line in log("ATTRIB report " + line + suffix) }
+        } else {
+            traffic.trace = nil
+        }
         traffic.flush { ProgramLabel.of(pid: $0, knownApps: known, awaySince: state.awaySince) }
     }
     trafficTimer.resume()

@@ -452,6 +452,9 @@ public final class TrafficCollector: @unchecked Sendable {
     private let recorder: TrafficRecorder
     private let lock = NSLock()
     private var pending: [Pending] = []
+    /// Debugging A10 only: told who each drop, pass and refusal was
+    /// labelled as. nil (the normal case) costs nothing.
+    public var trace: (@Sendable (String) -> Void)?
     private var lost = 0
     private var identities: [pid_t: (label: ProgramLabel?, at: Date)] = [:]
     /// Dropped first tries waiting to see whether their retry passes. Only
@@ -506,6 +509,7 @@ public final class TrafficCollector: @unchecked Sendable {
                 // A retry of a drop already held is the same connection.
                 guard dropped[flow] == nil else { continue }
                 let program = owner(of: record, in: sockets, now: now, identify: identify)
+                trace?("TRAFFIC drop " + Self.describe(flow, record, sockets, program))
                 if dropped.count < Self.capacity {
                     dropped[flow] = (item, program)
                 } else {
@@ -513,18 +517,39 @@ public final class TrafficCollector: @unchecked Sendable {
                 }
                 continue
             }
-            if dropped.removeValue(forKey: flow) != nil { recorder.addWaited(at: item.time) }
+            let waited = dropped.removeValue(forKey: flow) != nil
+            if waited { recorder.addWaited(at: item.time) }
             let program = owner(of: record, in: sockets, now: now, identify: identify)
+            trace?("TRAFFIC pass (\(waited ? "matched a held drop" : "no held drop")) "
+                   + Self.describe(flow, record, sockets, program))
             recorder.add(record, program: program, away: item.away, at: item.time)
         }
         // Drops whose retry never passed are refusals.
         for (flow, held) in dropped where now.secondsForExpiry(since: held.item.time) >= Self.waitSeconds {
             dropped[flow] = nil
-            recorder.add(held.item.record, program: held.program, away: held.item.away, at: held.item.time)
+            trace?("TRAFFIC refused (no pass in \(Int(Self.waitSeconds)) s) "
+                   + "\(flow.transport) :\(flow.localPort) -> \(flow.remote):\(flow.remotePort) "
+                   + "label=\(Self.describe(held.program))")
+            recorder.add(held.item.record, program: held.program,
+                         away: held.item.away, at: held.item.time)
         }
         lock.lock()
         identities = identities.filter { now.secondsForExpiry(since: $0.value.at) < Self.identityCacheSeconds }
         lock.unlock()
+    }
+
+    private static func describe(_ flow: Flow, _ record: PflogRecord, _ sockets: [SocketEntry],
+                                 _ program: ProgramLabel?) -> String {
+        let pid = SocketScanner.owner(transport: flow.transport, localPort: flow.localPort,
+                                      remoteAddress: flow.remote, remotePort: flow.remotePort, in: sockets)
+        return "\(flow.transport) :\(flow.localPort) -> \(flow.remote):\(flow.remotePort) "
+            + "anchor=\(record.ruleset) pid=\(pid.map(String.init) ?? "none") label=\(describe(program))"
+    }
+
+    private static func describe(_ program: ProgramLabel?) -> String {
+        guard let program else { return "none" }
+        return "\(program.name)[\(program.startedByUser ? "you" : "background")]"
+            + (program.runBy.map { " runBy=\($0)" } ?? "")
     }
 
     private func owner(of record: PflogRecord, in sockets: [SocketEntry], now: Date,

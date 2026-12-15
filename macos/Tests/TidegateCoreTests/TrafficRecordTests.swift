@@ -297,6 +297,26 @@ final class TrafficRecordTests: XCTestCase {
         XCTAssertEqual(recorder.current.entries.values.first?.count, 1)
     }
 
+    func testTheA10TraceSaysHowEachConnectionWasLabelled() {
+        // Debugging aid for docs/09 A10: the report's side of each label, to
+        // set beside the gate's "ATTRIB gate" lines.
+        let recorder = TrafficRecorder(directory: directory, now: at(14, 9), calendar: calendar)
+        let collector = TrafficCollector(recorder: recorder)
+        let lines = Lines()
+        collector.trace = { lines.add($0) }
+        let socket = [SocketEntry(pid: 42, transport: .tcp, localPort: 50000, remoteAddress: "93.184.216.34",
+                                  remotePort: 443, connecting: true)]
+        collector.add(Self.record(.drop), away: true, at: at(14, 9, 0, 0))
+        collector.flush(now: at(14, 9, 0, 0), scan: { socket }, identify: { _ in Self.safari })
+        collector.add(Self.record(.pass), away: true, at: at(14, 9, 0, 1))
+        collector.flush(now: at(14, 9, 0, 1), scan: { socket }, identify: { _ in Self.safari })
+        let seen = lines.all
+        XCTAssertEqual(seen.count, 2, "\(seen)")
+        XCTAssertTrue(seen[0].hasPrefix("TRAFFIC drop tcp :50000 -> 93.184.216.34:443"), seen[0])
+        XCTAssertTrue(seen[0].contains("pid=42 label=Safari[background]"), seen[0])
+        XCTAssertTrue(seen[1].contains("matched a held drop"), seen[1])
+    }
+
     func testADropWithNoPassingRetryIsOneRefusalHoweverManyRetries() {
         let recorder = TrafficRecorder(directory: directory, now: at(14, 3), calendar: calendar)
         let collector = TrafficCollector(recorder: recorder)
@@ -407,4 +427,12 @@ final class WatchedAttemptTests: XCTestCase {
         XCTAssertNil(R.record(.drop).watchedAttempt, "a drop is a real refusal, handled as one")
         XCTAssertNotNil(R.record(.drop).blockedAttempt)
     }
+}
+
+/// Lines a trace closure was given.
+private final class Lines: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+    func add(_ line: String) { lock.lock(); lines.append(line); lock.unlock() }
+    var all: [String] { lock.lock(); defer { lock.unlock() }; return lines }
 }

@@ -65,6 +65,10 @@ public enum InstallPaths {
     /// Held by `selftest` while its block is loaded, so the daemon does not
     /// re-apply over it (SelfTestLease, docs/09 E3).
     public static let selfTestLease = "/var/db/tidegate/selftest-lease.json"
+    /// While this file exists, the daemon logs who each connection was
+    /// judged as, on the gate's side and the report's, to find why they
+    /// disagreed (docs/09 A10). Root-only directory; off when absent.
+    public static let debugAttribution = "/var/db/tidegate/debug-attribution"
     /// The installed app's code-signing requirement, pinned by setup. Only
     /// an app meeting it may use the control channel (Control.swift).
     public static let appRequirement = "/etc/tidegate/app-requirement"
