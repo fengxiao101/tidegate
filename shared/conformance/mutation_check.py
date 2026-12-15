@@ -685,6 +685,8 @@ _TABLE = [
      "                && (entry.remoteAddress == nil || entry.remoteAddress == remoteAddress)", "full"),
     ("swift", SOCKETS_SWIFT, "review: a shared port names one of its holders",
      "        return pids.count == 1 ? pids.first : nil", "        return pids.first", "full"),
+    ("swift", GATE_CONTROLLER_SWIFT, "G18: silent audio keeps the gate open without the menu",
+     "        let attended = report != nil && cachedAttention", "        let attended = cachedAttention", "full"),
     ("swift", DIAGNOSTICS_SWIFT, "M8: a report from the future proves the service alive",
      "        guard age <= MenuState.staleAfter, age >= -MenuState.staleAfter else {",
      "        guard age <= MenuState.staleAfter else {", "full"),

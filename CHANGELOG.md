@@ -200,6 +200,10 @@ will be listed here.
   other arguments (which can hold passwords; `-c` code is "inline code").
   Xcode's `python3`, which runs from Xcode rather than `/usr/bin`, was
   not counted as a general tool at all; now it is.
+- **G18: silent audio no longer holds the gate open without the menu.**
+  Only the menu app sees the display sleep, so with it stopped, audio kept
+  the Mac "present" for good. Attention now counts only while the menu
+  reports; without it, input and the screen lock decide.
 - **M8: the menu checks itself, opens at login, and says when a pause
   ends.** "Check Tidegate…" explains in plain words whether Tidegate is set
   up, running and confirmed, and what changes its protection, with Copy for

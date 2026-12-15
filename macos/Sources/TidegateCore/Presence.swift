@@ -63,7 +63,9 @@ public enum PresenceRule {
     ///
     /// BYPASS: malware that plays silent audio, or a signed app it controls
     /// that holds a display assertion, keeps the gate open while you are
-    /// away. Locking the screen still closes it (docs/09, G4, G18).
+    /// away, until the display sleeps or the screen locks. Counted only while
+    /// the menu app reports, since only it sees the display sleep (docs/09,
+    /// G4, G18).
     public static func attention(_ assertions: [Assertion]) -> Bool {
         assertions.contains { assertion in
             if assertion.resources.contains("audio-out") { return true }

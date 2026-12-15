@@ -196,13 +196,18 @@ public final class GateController: @unchecked Sendable {
         if idleForLong && (slowDue || !wasIdleForLong) { cachedAttention = sensors.attention() }
         if !idleForLong { cachedAttention = false }
         wasIdleForLong = idleForLong
+        // Audio and display-on assertions count only while the menu app
+        // reports (G18): only it can say the display went to sleep, so
+        // without it malware playing silent audio would keep the gate open
+        // for good. Without the menu, input and the lock decide.
+        let attended = report != nil && cachedAttention
 
         var next = State()
         next.enabled = cachedSettings.enabled
         let forcedAway = cachedSettings.forceAwayUntil.map { $0 > now } ?? false
         next.presence = forcedAway ? .away : PresenceRule.presence(
             idleSeconds: idle ?? .infinity,
-            attention: cachedAttention || report?.microphoneOrCamera == true,
+            attention: attended || report?.microphoneOrCamera == true,
             screenLocked: cachedSystemLock || (report.map { $0.screenLocked || $0.displayAsleep } ?? false)
         )
         next.strict = cachedSettings.strictWhilePresent

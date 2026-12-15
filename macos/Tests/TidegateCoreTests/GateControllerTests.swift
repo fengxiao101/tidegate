@@ -119,13 +119,29 @@ final class GateControllerTests: XCTestCase {
         let (controller, sensors, gate) = make()
         sensors.idle = 3600
         sensors.watching = true
+        sensors.report = UserState(reportedAt: start)   // the menu app is running
         controller.step(now: start)
         XCTAssertEqual(gate.open, true)
+    }
+
+    func testSilentAudioWithoutTheMenuDoesNotKeepItOpen() {
+        // G18: only the menu app sees the display go to sleep, so without
+        // it audio would keep the gate open for good. Input and the lock
+        // decide instead.
+        let (controller, sensors, gate) = make()
+        sensors.idle = 3600
+        sensors.watching = true
+        controller.step(now: start)
+        XCTAssertEqual(gate.open, false)
+        sensors.report = UserState(reportedAt: start.addingTimeInterval(-3600))   // stale: the menu stopped
+        controller.step(now: start.addingTimeInterval(3))
+        XCTAssertEqual(gate.open, false)
     }
 
     func testAFilmNeverBlinksClosedWhenIdleTimeCrossesTheTimeout() {
         let (controller, sensors, gate) = make()
         sensors.watching = true
+        sensors.report = UserState(reportedAt: start)
         sensors.idle = PresenceRule.idleTimeoutSeconds - 0.05
         controller.step(now: start)
         // 0.1 s later, between slow reads, idle time crosses the timeout.

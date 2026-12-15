@@ -154,7 +154,8 @@ on the internet can connect in.
 - 5 minutes with no input and no attention.
 
 Attention means a video or call holding the display awake, audio playing,
-or a microphone or camera in use. The menu app reports lock, display sleep
+or a microphone or camera in use. It counts only while the menu app is
+running, since only the menu app sees the display go to sleep (G18). The menu app reports lock, display sleep
 and microphone/camera, which the root daemon cannot see itself.
 
 ### 6.2 While you are away: level 3
