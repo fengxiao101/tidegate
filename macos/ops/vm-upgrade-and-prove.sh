@@ -4,8 +4,10 @@
 # Tidegate in the guest (replacing any older install), set it up as the menu
 # app's Set Up would, open the menu app, and run vm-app-proof.sh.
 #
-#   rm -rf /var/tmp/tg; cp -R <shared folder> /var/tmp/tg     # in the VM, as you
-#   sudo /var/tmp/tg/vm-upgrade-and-prove.sh
+#   sh ~/Desktop/V*/t*/go          # in the VM's Terminal, as you (vm-go.sh)
+#
+# That launcher copies the shared folder out, runs this with sudo, and copies
+# the logs back. By hand: copy to /var/tmp/tg, then sudo this script there.
 #
 # The shared folder holds Tidegate.app and both scripts (docs/03 Stage 1).
 # GOTCHA: copy it out first. In VirtualBuddy (2026-12-15) root cannot read
@@ -36,6 +38,9 @@ UNINSTALLER=/usr/local/libexec/tidegate-uninstall
 
 exec > >(tee "$LOG") 2>&1
 say() { printf '%s  %s\n' "$(date -u +%T)" "$*"; }
+# Keep the display awake until this script exits. A display that sleeps
+# locks the VM, and a locked VM takes no input: run 4 was lost that way.
+caffeinate -di -w $$ &
 console_uid="$(stat -f %u /dev/console)"
 
 say "== replacing the app"

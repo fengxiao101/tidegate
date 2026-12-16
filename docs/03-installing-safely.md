@@ -182,12 +182,14 @@ shared folder (read and write); macOS guests see it under
 3. Click **Pause Internet** and **Resume Internet** once by hand, to check
    the menu itself.
 4. In Terminal, with the Tidegate menu app running, run
-   `sudo "<shared folder>/vm-app-proof.sh"`. Or let one script do steps
-   1–4, replacing any older install: as yourself,
-   `rm -rf /var/tmp/tg; cp -R <shared folder> /var/tmp/tg`, then
-   `sudo /var/tmp/tg/vm-upgrade-and-prove.sh` (root cannot read
-   VirtualBuddy's shared folder, so copy it out first; it appears at
-   `~/Desktop/VirtualBuddyShared/`). The app must be running
+   `sudo "<shared folder>/vm-app-proof.sh"`. Or let one line do steps
+   1–4, replacing any older install, with one password:
+   `sh ~/Desktop/V*/t*/go` (`macos/ops/vm-go.sh`, staged as `go` in the
+   shared folder). It copies the folder out (root cannot read
+   VirtualBuddy's shared folder), runs `vm-upgrade-and-prove.sh` with
+   sudo, keeps the display awake so the VM cannot lock mid-run, and copies
+   the logs back under `runs/`. Move the mouse in Terminal when asked; the
+   bell and "you can leave" mean nothing else needs you. The app must be running
    because it tells the daemon that Terminal is in front. The script:
    - pauses, resumes and runs a timed pause;
    - turns the gate on;

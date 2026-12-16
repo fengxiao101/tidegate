@@ -143,8 +143,13 @@ say "== 0b. Terminal learned as an app you use"
 # you started" check below fails for that reason, not a real one.
 say "   move the mouse or type in this Terminal window now"
 for _ in $(seq 1 90); do grep -q com.apple.Terminal "$KNOWN" 2>/dev/null && break; sleep 1; done
-grep -q com.apple.Terminal "$KNOWN" 2>/dev/null && pass "Terminal is an app you use" \
-    || fail "Terminal is an app you use (no input in Terminal after the menu app opened?)"
+if grep -q com.apple.Terminal "$KNOWN" 2>/dev/null; then
+    pass "Terminal is an app you use"
+    printf '\a'
+    say "   >>> nothing more needs you: you can leave the VM now <<<"
+else
+    fail "Terminal is an app you use (no input in Terminal after the menu app opened?)"
+fi
 
 say "== 1. quick pause"
 "$CTL" pause on --commit >/dev/null
