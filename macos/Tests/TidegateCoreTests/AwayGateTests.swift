@@ -179,7 +179,7 @@ final class AwayGateTests: XCTestCase {
         func program(startedAt: Date?) -> Program? {
             ProcessAttribution.program(pid: 300, knownApps: known(terminal), awaySince: left,
                                        signer: { signers[$0] }, ancestry: { _ in [300, 100] },
-                                       startTime: { _ in startedAt })
+                                       startTime: { _ in startedAt }, path: { _ in nil })
         }
         XCTAssertEqual(program(startedAt: left.addingTimeInterval(-60))?.startedByUser, true,
                        "a download you started before leaving keeps going")
@@ -196,7 +196,7 @@ final class AwayGateTests: XCTestCase {
         func program(started: [pid_t: Date]) -> Program? {
             ProcessAttribution.program(pid: 400, knownApps: known(terminal), awaySince: left,
                                        signer: { signers[$0] }, ancestry: { _ in [400, 300, 200, 100] },
-                                       startTime: { started[$0] })
+                                       startTime: { started[$0] }, path: { _ in nil })
         }
         let before = left.addingTimeInterval(-600), after = left.addingTimeInterval(60)
         XCTAssertEqual(program(started: [400: after, 300: before, 200: before, 100: before])?.startedByUser, true,
@@ -231,11 +231,13 @@ final class AwayGateTests: XCTestCase {
         XCTAssertEqual(ProcessFacts.responsible(for: child.processIdentifier), ours)
     }
 
+    // Every invented pid in these tests gets `path: { _ in nil }`: the default looks
+    // the pid up for real, and on GitHub's Mac pid 300 was a macOS service.
     func testAJobStartedFromTerminalIsYours() {
         let signers: [pid_t: Signer] = [300: curl, 200: .apple(identifier: "com.apple.zsh"), 100: terminal]
         let program = ProcessAttribution.program(
             pid: 300, knownApps: known(terminal),
-            signer: { signers[$0] }, ancestry: { _ in [300, 200, 100] }
+            signer: { signers[$0] }, ancestry: { _ in [300, 200, 100] }, path: { _ in nil }
         )
         XCTAssertEqual(program, Program(signer: curl, startedByUser: true))
     }
@@ -244,7 +246,7 @@ final class AwayGateTests: XCTestCase {
         // Only launchd above it (the walk stops before pid 1).
         let program = ProcessAttribution.program(
             pid: 400, knownApps: known(terminal),
-            signer: { $0 == 400 ? self.agent : nil }, ancestry: { _ in [400] }
+            signer: { $0 == 400 ? self.agent : nil }, ancestry: { _ in [400] }, path: { _ in nil }
         )
         XCTAssertEqual(program?.startedByUser, false)
     }
@@ -256,7 +258,7 @@ final class AwayGateTests: XCTestCase {
         // or older file: Gate.remember never adds one), it vouches for nothing.
         let program = ProcessAttribution.program(
             pid: 501, knownApps: known(terminal).union([impostor.family]),
-            signer: { signers[$0] }, ancestry: { _ in [501, 500] }
+            signer: { signers[$0] }, ancestry: { _ in [501, 500] }, path: { _ in nil }
         )
         XCTAssertEqual(program?.startedByUser, false, "a borrowed name is not Terminal")
     }

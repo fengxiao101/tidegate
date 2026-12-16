@@ -22,6 +22,15 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch cancels the run still going for the older
+# one. Pushes arrive minutes apart, and each run waits for one of GitHub's
+# few free macOS machines; queued together, they timed out unstarted ("not
+# acquired by Runner") and every one read as a failure. Scheduled and manual
+# runs (the mutation suite) are never cancelled by a push.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+
 jobs:
   mac-and-shared:
     name: tests, parity and fuzz (macOS)
