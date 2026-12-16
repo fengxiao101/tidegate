@@ -42,6 +42,10 @@ say() { printf '%s  %s\n' "$(date -u +%T)" "$*"; }
 # locks the VM, and a locked VM takes no input: run 4 was lost that way.
 caffeinate -di -w $$ &
 console_uid="$(stat -f %u /dev/console)"
+# And for good, so it is still unlocked for the next run: macOS locks when
+# the display sleeps or the screen saver starts. Test VM only (checked above).
+pmset -a displaysleep 0 sleep 0
+sudo -u "#$console_uid" defaults -currentHost write com.apple.screensaver idleTime -int 0
 
 say "== replacing the app"
 pkill -x TidegateMenuBar 2>/dev/null && sleep 1
