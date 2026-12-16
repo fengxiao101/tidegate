@@ -515,6 +515,30 @@ final class SelfTestTests: XCTestCase {
         XCTAssertFalse(SelfTestLease.isHeld(at: Date(), path: lease), "released afterwards")
     }
 
+    /// E3 with the gate on: restoring empties the gate's tables until the
+    /// daemon refills them, so "after" must wait for that, with the lease
+    /// already released so the daemon may tick (in the VM, 2026-12-16, three
+    /// selftests in a row read NOT RESTORED).
+    func testRestoreWaitsForTheDaemonWithTheLeaseReleased() throws {
+        let target = ProbeTarget(host: "192.0.2.1", port: 443, label: "scripted")
+        // before: up; during: down; after: down twice, then up.
+        var answers = [true, false, false, false, true]
+        var surveys = 0
+        let lease = NSTemporaryDirectory() + "lease-\(UUID().uuidString).json"
+        var heldWhenWoken = true
+        let test = SelfTest(agent: try agent(FakePfctl()), targets: [target], timeout: 1,
+                            leasePath: lease, probe: { targets, _ in
+            surveys += 1
+            return targets.map { ($0, answers.isEmpty ? false : answers.removeFirst()) }
+        })
+        let report = try test.run(restore: {}, afterRestore: {
+            heldWhenWoken = SelfTestLease.isHeld(at: Date(), path: lease)
+        })
+        XCTAssertFalse(heldWhenWoken, "the daemon is woken with the lease released")
+        XCTAssertEqual(report.after.map(\.reachable), [true], "the third survey after restoring answered")
+        XCTAssertEqual(surveys, 5)
+    }
+
     func testALeaseIsHonouredOnlyWithinItsBounds() throws {
         // A killed test must not keep the daemon away for long.
         let lease = NSTemporaryDirectory() + "lease-\(UUID().uuidString).json"

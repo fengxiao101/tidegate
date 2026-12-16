@@ -77,20 +77,50 @@ public struct SelfTest {
     /// nil (tests, no daemon) holds none.
     let leasePath: String?
 
+    /// Injected so tests can script what is reachable when.
+    let probe: ([ProbeTarget], TimeInterval) -> Survey
+
+    /// Surveys after restoring before calling it not restored, and the wait
+    /// between them. With the gate on, restoring reloads our anchor, which
+    /// empties the gate's tables; only the daemon's next tick refills them,
+    /// about a second after it is woken. 4 × 2 s covers that with room;
+    /// fewer read as NOT RESTORED in the VM (docs/09 E3).
+    static let restoreSurveys = 4
+    static let restoreRetrySeconds: UInt32 = 2
+
     public init(
         agent: MacAgent,
         targets: [ProbeTarget] = ProbeTarget.defaults,
         timeout: TimeInterval = 3,
         leasePath: String? = nil
     ) {
+        self.init(agent: agent, targets: targets, timeout: timeout, leasePath: leasePath,
+                  probe: { ConnectivityProbe.survey($0, timeout: $1) })
+    }
+
+    init(agent: MacAgent, targets: [ProbeTarget], timeout: TimeInterval, leasePath: String?,
+         probe: @escaping ([ProbeTarget], TimeInterval) -> Survey) {
         self.agent = agent
         self.targets = targets
         self.timeout = timeout
         self.leasePath = leasePath
+        self.probe = probe
     }
 
     private func survey() -> Survey {
-        ConnectivityProbe.survey(targets, timeout: timeout)
+        probe(targets, timeout)
+    }
+
+    /// Survey until something answers, a few times: see restoreSurveys.
+    private func surveyUntilRestored() -> Survey {
+        var after = survey()
+        var surveys = 1
+        while !Self.anyReachable(after) && surveys < Self.restoreSurveys {
+            sleep(Self.restoreRetrySeconds)
+            after = survey()
+            surveys += 1
+        }
+        return after
     }
 
     private static func anyReachable(
@@ -143,7 +173,10 @@ public struct SelfTest {
     /// `restore` is the caller's job to supply, because only it knows what
     /// should be in force afterwards — the schedule's current ruleset, not
     /// necessarily an empty anchor.
-    public func run(restore: () throws -> Void) throws -> SelfTestReport {
+    /// `afterRestore` runs once the lease is released: the CLI wakes the
+    /// daemon there, so the gate is refilled without waiting for a tick.
+    public func run(restore: () throws -> Void,
+                    afterRestore: () -> Void = {}) throws -> SelfTestReport {
         let before = survey()
         guard SelfTest.anyReachable(before) else {
             // Without a working connection first, "unreachable" afterwards
@@ -186,8 +219,11 @@ public struct SelfTest {
             established = held?.exchange(timeout: timeout) ?? .failed("closed early")
         }
         do { try restore() } catch { restoreFailure = error }
+        // The daemon back in before waiting on it: it refills the gate.
+        leasePath.map(SelfTestLease.release(path:))
+        afterRestore()
 
-        let after = survey()
+        let after = surveyUntilRestored()
 
         let leaked = SelfTest.leaks(during: during, other: other, established: established)
         if !leaked.isEmpty {

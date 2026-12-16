@@ -610,6 +610,13 @@ public extension ProgramLabel {
                 : path(parentPID).map { displayName(path: $0, fallback: "pid \(parentPID)") } ?? "pid \(parentPID)"
             let parentScript = parentPID == 1 ? nil : script(parentPID, arguments: arguments, path: path)
             parts.append("started by \(name)" + (parentScript.map { " (\($0))" } ?? ""))
+            // A launchd job that runs `sh -c '… curl …'` is the usual shape
+            // of a background job, malware's included; naming only the shell
+            // would hide the part that matters (docs/09, A9). A shell you
+            // opened in Terminal has Terminal or login above it, not launchd.
+            if parentPID != 1, parent(parentPID) == 1 {
+                parts.append("which launchd started (a background job)")
+            }
         }
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }

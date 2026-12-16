@@ -988,6 +988,13 @@ _TABLE = [
     ("swift", SUBPROCESS_SWIFT, "subprocess: our pipe ends are left for Foundation to close",
      "        try? out.fileHandleForReading.close()\n        try? err.fileHandleForReading.close()\n",
      "", "full"),
+    ("swift", SELFTEST_SWIFT, "selftest: one survey after restoring, before the gate is refilled",
+     "    static let restoreSurveys = 4", "    static let restoreSurveys = 1", "full"),
+    ("swift", SELFTEST_SWIFT, "selftest: the daemon is woken while the lease still keeps it away",
+     "        leasePath.map(SelfTestLease.release(path:))\n        afterRestore()",
+     "        afterRestore()\n        leasePath.map(SelfTestLease.release(path:))", "full"),
+    ("swift", TRAFFIC_SWIFT, "report: a launchd job's shell hides that launchd started it (A9)",
+     "            if parentPID != 1, parent(parentPID) == 1 {", "            if false {", "full"),
 ]
 MUTATIONS = [Mutation(*row) for row in _TABLE]
 

@@ -12,6 +12,17 @@ will be listed here.
   it ran left two pipe ends open; about two hours after starting it could not
   write its rules ("Too many open files") and showed a problem. It now closes
   them, and a test fails if a run leaves any open (docs/09 E8).
+- **`selftest` with the gate on no longer reads as NOT RESTORED.** Putting
+  the rules back emptied the gate's tables until the service's next tick,
+  up to 30 s of closed internet. The test now wakes the service as it
+  finishes and waits for the internet to return (docs/09 E3).
+- **The report names a launchd job behind a shell.** A background job that
+  runs `sh -c '… curl …'` read only as "started by sh (inline code)"; it now
+  adds "which launchd started (a background job)" (docs/09 A9).
+- **The VM proof:** waits for the refusals to be saved before checking the
+  report, clears test jobs left by earlier runs, holds its watch-week
+  connection long enough to be named, and prints the evidence when the E3
+  and E4 checks fail.
 
 ### The gate's first run as root (2026-12-15, in a VM)
 

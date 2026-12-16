@@ -100,6 +100,20 @@ Closed on 2026-12-14 (see the CHANGELOG):
   in that run but may have been answered by the same job. The proof now
   gives each job its own label; both need run 4.
 - G20 is not measurable in a VM: it has no Wi-Fi ("router …, wired").
+- **Run 4 (2026-12-16), 40 passed, 7 failed:**
+  - **measured working:** setup, pauses, the gate open and closed, level 3
+    both ways, **G14** (a launchd job's curl to Apple's network refused, no
+    leftover job answering this time), Stopped recently without Allow for
+    curl, remote access and the DHCP table, Strict, no false "replaced"
+    alarm (E4's first half), and A10's label half: the gate and the report
+    named every connection the same way;
+  - **found:** the install left overnight had run out of file descriptors
+    (E8, fixed);
+  - **the test's fault:** the report check read a save from before the
+    refusals were counted; the watch probe closed before it could be
+    named (W3). Both fixed in the proof;
+  - **not yet explained:** E3 (likely the gate's tables, fixed; see E3)
+    and E4's swap. The proof now prints the evidence for both.
 
 
 Closed on 2026-12-14:
@@ -136,8 +150,8 @@ Closed on 2026-12-14:
 |---|---|---|---|---|
 | E1 | **Audit fixes not re-run in the VM:**<br>• the localhost fix;<br>• Uninstall from the menu;<br>• setup's new checks (honest rollback, refusing an existing install, trial-fired check, pinning) | High | needs VM | Re-run `ops/vm-app-proof.sh` with the current build (it still drives the old quick-pause file and needs updating for XPC) |
 | E2 | The CLI VM proof (`ops/vm-proof.sh`: reboots, tampering, unlocks) has never run | Medium | needs VM | Roadmap |
-| E3 | `selftest` racing the daemon's tick could give a false NOT ENFORCED. Since 2026-12-15 the test holds a lease while its block is loaded and the daemon skips its ticks until it ends (at most 2 minutes, whatever the file says) | Low | fixed in code; needs VM | Run `selftest --commit` in the VM with the daemon running and the schedule allowing |
-| E4 | A *replaced* anchor is now noticed (2026-12-15) as well as an emptied one: our ruleset as pf prints it (`pfctl -nv`) is compared with pf's live listing (`-sr`), and a difference is recorded in the ledger and restored by the same apply. Unmeasured: that `-sr` prints exactly what `-nv` does; if not, each distinct listing is still reported only once per run | Low | fixed in code; needs VM | Run `pfctl -a tidegate -f` with altered rules in the VM and read the ledger |
+| E3 | `selftest` racing the daemon's tick could give a false NOT ENFORCED. Since 2026-12-15 the test holds a lease while its block is loaded and the daemon skips its ticks until it ends (at most 2 minutes, whatever the file says). VM run 4 (2026-12-16): three runs with the gate on all failed, output not kept. Likely cause, fixed 2026-12-16: restoring reloads our anchor, which empties the gate's tables, and only the daemon's tick refills them, so "after" found nothing reachable (NOT RESTORED) and the internet stayed closed up to 30 s. The test now releases its lease, wakes the daemon, and surveys up to 4 times 2 s apart | Low | fixed in code; needs VM | VM run 5: section 11 passes, or prints the verdict |
+| E4 | A *replaced* anchor is now noticed (2026-12-15) as well as an emptied one: our ruleset as pf prints it (`pfctl -nv`) is compared with pf's live listing (`-sr`), and a difference is recorded in the ledger and restored by the same apply. Unmeasured: that `-sr` prints exactly what `-nv` does; if not, each distinct listing is still reported only once per run. VM run 4 (2026-12-16): no false alarm before the swap (measured), but the swap was not recorded within 45 s while our rules were back afterwards; whether the swap itself loaded was not printed. The proof now prints the swap's outcome, the anchor after it, and whether a tick ran | Low | fixed in code; needs VM | VM run 5, section 10 |
 | E5 | Root defeats the layer; the boot window before the first tick; the Login Items switch | n/a | accepted | Documented in `macos/README.md` |
 | E6 | Small parsing differences between the box and the Mac (duplicate keys, BOM, whitespace) | Low | accepted | Recorded in the roadmap |
 | E8 | **The daemon ran out of file descriptors.** Each tool it ran (`pfctl`, `ipconfig`, `ifconfig`) leaked its two output pipes, because Foundation closes a Pipe only when it frees it and the daemon's loop has no autorelease pool. About two hours in it hit "Too many open files", could not write its rules or status, and reported a problem until restarted (VM, 2026-12-15 overnight). Fixed 2026-12-16: `Subprocess` closes its pipe ends, measured at 0 leaked over 60 runs of every per-tick tool; `SubprocessTests` holds it | High | fixed in code; needs VM | Leave the VM install running overnight with the gate on and check `phase` and `lsof -p` for the daemon the next morning |
@@ -176,7 +190,7 @@ the lease's DHCP server and well-known developers (docs/08 §6.6–6.7).
 |---|---|---|---|---|
 | W1 | **Partly measured** (VM, 2026-12-15): the remote-access and DHCP tables fill and empty, and Stopped recently lists a refused `curl` without Allow. Unmeasured: that the watch week's passes reach the judge (that run's probe did not connect); that Allow takes effect on the next attempt; a VM and the Mac on an untrusted network; SSH in with remote access on | High | needs VM | A second VM run |
 | W2 | The watch week judges only connections to the internet and Apple's network. On an untrusted network the local network is gated too, so the watch under-reports there (`GOTCHA:` in `BlockedAttempts.swift`) | Low | accepted | n/a |
-| W3 | The watch judges at most five socket scans a second, like the gate, and keeps at most 256 waiting: a burst while away is sampled, not complete. A program gone before its scan is not named | Low | accepted | n/a |
+| W3 | The watch judges at most five socket scans a second, like the gate, and keeps at most 256 waiting: a burst while away is sampled, not complete. A program gone before its scan is not named: in VM run 4 a launchd job that connected and exited at once went unlisted | Low | accepted | n/a |
 | W4 | Scheduled scripts and other unsigned code cannot be allowed: their identity is Apple's interpreter (`bash`, `python3`) or nobody's. Run them from Terminal while present (R4), or sign them | Low | by design | n/a |
 | W5 | A well-known developer's whole team is trusted while away, before any of its apps is opened (`Gate.wellKnownTeams`). A signed, trojaned app from one of them would pass, as it would once opened anyway (R5) | Low | accepted | Keep the list short |
 
@@ -194,7 +208,7 @@ Built on 2026-12-14. Its live path is gap G10 above.
 | A4 | Connections are counted, not sized: no bytes per program | Low | open | Add `nettop`-style counters if wanted |
 | A5 | The AI paragraph can still be wrong. It is labelled, sits above the computed findings, and never sets the headline; once given evidence lists it mixed ports between findings, so it is given only sentences | Low | accepted | n/a |
 | A7 | Chrome's own resolver and other apps that ask name servers themselves appear in the report (for information) | Low | accepted | n/a |
-| A10 | **The report said "connected" for a general tool the gate had refused.** VM run 3 (2026-12-15): the proof's launchd curl (background, refused) and its Terminal curl (yours, allowed) both reach example.com. The general-tool finding counted refused attempts as connections, so the refused launchd download read as your own download going out behind your back (its "run by: started by launchd" line, A9's pass, shows which one it was). Since 2026-12-15 refused attempts are reported as tries ("tried to connect … Tidegate stopped it"). Still open: run 3's report also had a second general-tool finding, "run by: started by bash (vm-app-proof.sh)", "started by you: no", for drops of the Terminal download the gate had opened as `userStarted` (its log: "away: opened … (userStarted)", "strict: opened … (userStarted)"). That is the label itself disagreeing, not the wording | Low | fixed in code; needs VM | VM run 4's saved JSON report: the Terminal curl has no finding, the launchd one says "tried" |
+| A10 | **The report said "connected" for a general tool the gate had refused.** VM run 3 (2026-12-15): the proof's launchd curl (background, refused) and its Terminal curl (yours, allowed) both reach example.com. The general-tool finding counted refused attempts as connections, so the refused launchd download read as your own download going out behind your back (its "run by: started by launchd" line, A9's pass, shows which one it was). Since 2026-12-15 refused attempts are reported as tries ("tried to connect … Tidegate stopped it"). Still open: run 3's report also had a second general-tool finding, "run by: started by bash (vm-app-proof.sh)", "started by you: no", for drops of the Terminal download the gate had opened as `userStarted` (its log: "away: opened … (userStarted)", "strict: opened … (userStarted)"). That is the label itself disagreeing, not the wording. VM run 4 (2026-12-16), with tracing on: the gate and the report gave every connection the same label, the Terminal download "[you]" on both sides. Left: curl tries IPv4 and IPv6 at once; the gate opened both, curl used IPv4 and dropped the other, and the report counted that unused attempt as refused for your download | Low | label measured; unused attempt open | Count a drop the gate opened, but that never passed, as abandoned rather than refused |
 
 ## Strict mode (built 2026-12-15, never run as root)
 

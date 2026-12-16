@@ -458,7 +458,7 @@ func runSelfTest(_ options: Options) throws -> Int32 {
                 commit: true, quickPause: quickPauseInForce(options),
                 gate: GateSettings.load().enabled
             )
-        })
+        }, afterRestore: { QuickPauseRequest.notifyService() })
     } else {
         report = try test.plan()
     }

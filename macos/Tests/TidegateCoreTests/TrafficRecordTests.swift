@@ -114,7 +114,7 @@ final class TrafficRecordTests: XCTestCase {
             1: "/sbin/launchd", 10: "/bin/bash", 20: "/usr/bin/curl",
             30: "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/"
                 + "Resources/Python.app/Contents/MacOS/Python",
-            40: "/bin/zsh", 50: "/usr/bin/curl",
+            40: "/bin/zsh", 50: "/usr/bin/curl", 60: "/usr/bin/login",
         ]
         let argv: [pid_t: [String]] = [
             10: ["bash", "/Users/a/Library/.x/run.sh", "--token", "s3cret"],
@@ -122,13 +122,14 @@ final class TrafficRecordTests: XCTestCase {
             30: ["Python", "-u", "/tmp/x.py"],
             40: ["zsh", "-lc", "curl -H 'Authorization: s3cret' https://203.0.113.5"],
         ]
-        let parents: [pid_t: pid_t] = [10: 1, 20: 10, 30: 1, 50: 40]
+        let parents: [pid_t: pid_t] = [10: 1, 20: 10, 30: 1, 40: 60, 50: 40, 60: 1]
         func runBy(_ pid: pid_t) -> String? {
             ProgramLabel.runBy(pid: pid, arguments: { argv[$0] }, parent: { parents[$0] }, path: { paths[$0] })
         }
-        XCTAssertEqual(runBy(20), "started by bash (/Users/a/Library/.x/run.sh)")
+        XCTAssertEqual(runBy(20), "started by bash (/Users/a/Library/.x/run.sh), "
+                       + "which launchd started (a background job)")
         XCTAssertEqual(runBy(30), "running /tmp/x.py, started by launchd (a background job)")
-        XCTAssertEqual(runBy(50), "started by zsh (inline code)")
+        XCTAssertEqual(runBy(50), "started by zsh (inline code)", "a Terminal shell is not a background job")
         for pid in [20, 30, 50] as [pid_t] {
             XCTAssertFalse(runBy(pid)?.contains("s3cret") == true, "never an argument but the script")
             XCTAssertFalse(runBy(pid)?.contains("id_ed25519") == true)

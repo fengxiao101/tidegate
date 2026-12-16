@@ -96,6 +96,17 @@ stop_job() {
     launchctl remove "$1" 2>/dev/null
     launchctl bootout "system/$1" 2>/dev/null
 }
+# Every job of ours launchd still holds, from this run or an earlier one.
+# GOTCHA: `submit` jobs relaunch when they exit, and run 4 (2026-12-16)
+# found older runs' jobs still connecting every few seconds, muddying the
+# checks; the labels file only knows this run's.
+stop_all_jobs() {
+    local label count=0
+    for label in $(launchctl list | awk -v prefix="$JOB." 'index($3, prefix) == 1 {print $3}'); do
+        stop_job "$label"; count=$((count + 1))
+    done
+    echo "$count"
+}
 
 wait_for() {   # wait_for "plutil-path" value seconds: prints seconds taken
     local key="$1" value="$2" limit="${3:-10}" start=$SECONDS
@@ -119,6 +130,7 @@ SERVER=$!
 cleanup() {
     kill $SERVER 2>/dev/null
     while read -r label; do stop_job "$label"; done < "$JOBS_FILE" 2>/dev/null
+    stop_all_jobs >/dev/null
     rm -f "$JOBS_FILE" "$DEBUG_FLAG"
     "$CTL" gate watch 0 --commit >/dev/null 2>&1
     "$CTL" gate remote off --commit >/dev/null 2>&1
@@ -128,6 +140,8 @@ cleanup() {
     "$CTL" gate off --commit >/dev/null 2>&1
 }
 trap cleanup EXIT
+leftover="$(stop_all_jobs)"
+(( leftover > 0 )) && say "   stopped $leftover test jobs left by an earlier run"
 sleep 1
 LOCAL_PORT="$(cat "$PORT_FILE")"
 [[ -n "$LOCAL_PORT" ]] || { echo "the localhost test server did not start" >&2; exit 2; }
@@ -210,18 +224,23 @@ wait_for gate.open true 10 >/dev/null && pass "open again when you are back" || 
 expect "public internet reachable again" public_ip
 
 say "== 6. the daily report (docs/08 §13)"
-# The daemon saves the day every 60 s, so wait for curl's connections to land.
+# The daemon saves the day every 60 s, and counts a drop as refused only
+# after its 10 s wait, so wait for both curl and a refusal to land: stopping
+# at the first sight of curl read a save from before the refusals (run 4).
 TODAY="$(date +%Y-%m-%d)"
 REPORT="$(dirname "$LOG")/report-$TODAY.txt"
-for _ in $(seq 1 14); do
-    "$CTL" report technical "$TODAY" >"$REPORT" 2>/dev/null && grep -Eq '["“]curl["”]' "$REPORT" && break
+REFUSED='Outbound: [0-9]+ allowed, [1-9][0-9]* refused'
+for _ in $(seq 1 18); do
+    "$CTL" report technical "$TODAY" >"$REPORT" 2>/dev/null \
+        && grep -Eq '["“]curl["”]' "$REPORT" && grep -Eq "$REFUSED" "$REPORT" && break
     sleep 5
 done
 # Quoted either way: the report uses “curly” quotes since 2026-12-15.
 grep -Eq '["“]curl["”]' "$REPORT" && pass "the report names curl as a program that connected"     || fail "the report names curl as a program that connected"
-grep -Eq 'Outbound: [0-9]+ allowed, [1-9][0-9]* refused' "$REPORT" && pass "the report counts refused connections"     || fail "the report counts refused connections"
+grep -Eq "$REFUSED" "$REPORT" && pass "the report counts refused connections"     || fail "the report counts refused connections"
 grep -q "NOT SEEN:" "$REPORT" && pass "the report says what it cannot see"     || fail "the report says what it cannot see"
-grep -Eq 'run by: ["“]?started by launchd' "$REPORT" && pass "the report says a launchd job ran curl (A9)" \
+# The job runs `sh -c`, so launchd is the shell's parent, not curl's.
+grep -Eq 'run by: .*launchd' "$REPORT" && pass "the report says a launchd job ran curl (A9)" \
     || fail "the report says a launchd job ran curl (A9)"
 say "   technical report saved: $REPORT"
 # Every connection's label as recorded: evidence for docs/09 A10.
@@ -239,8 +258,10 @@ say "== 7. Stopped recently and the watch week (docs/08 §6.7)"
 sleep 3
 wait_for gate.open true 10 >/dev/null && pass "open while away in the watch week" || fail "open while away in the watch week"
 # perl, not curl: curl is already listed as really stopped (above), and a
-# real refusal outranks a watch note.
-[[ "$(launchd_fetch /usr/bin/perl -MIO::Socket::INET -e "'exit !IO::Socket::INET->new(PeerAddr=>\"example.com:80\",Timeout=>8)'")" == ok ]] \
+# real refusal outranks a watch note. It holds the connection 3 s: the
+# owner is looked up once a second, and one that has already closed cannot
+# be named (run 4; docs/09 W3).
+[[ "$(launchd_fetch /usr/bin/perl -MIO::Socket::INET -e "'IO::Socket::INET->new(PeerAddr=>\"example.com:80\",Timeout=>8) or exit 1; sleep 3'")" == ok ]] \
     && pass "a launchd job's connection goes through while watching" \
     || { fail "a launchd job's connection goes through while watching"
          say "   job printed: '$(cat /var/tmp/tidegate-last-job.out 2>/dev/null)'"
@@ -294,10 +315,22 @@ say "== 10. a replaced anchor is noticed and restored (docs/09 E4)"
 since_start | grep -q "held rules other than" \
     && fail "no false 'replaced' alarm before anything was changed (pf -sr vs -nv)" \
     || pass "no false 'replaced' alarm before anything was changed (pf -sr vs -nv)"
-echo "pass out quick all" | pfctl -a tidegate -f - 2>/dev/null   # what a tamperer would load
+tick_before="$(field updatedAt)"
+# What a tamperer would load. Its outcome is printed: in run 4 nothing was
+# noticed, and whether the swap even happened was not recorded.
+swap_error="$(echo "pass out quick all" | pfctl -a tidegate -f - 2>&1)" \
+    && swapped="$(pfctl -a tidegate -sr 2>/dev/null | tr '\n' ' ')" \
+    || say "   the swap itself failed: $swap_error"
+say "   anchor right after the swap: ${swapped:-?}"
 noticed=no
 for _ in $(seq 1 45); do since_start | grep -q "held rules other than" && { noticed=yes; break; }; sleep 1; done
-[[ $noticed == yes ]] && pass "the swapped anchor is recorded within a tick" || fail "the swapped anchor is recorded within a tick"
+if [[ $noticed == yes ]]; then
+    pass "the swapped anchor is recorded within a tick"
+else
+    fail "the swapped anchor is recorded within a tick"
+    say "   status written at $tick_before, then at $(field updatedAt) (unchanged: no tick ran)"
+    say "   ledger's last lines: $(tail -n 3 /var/db/tidegate/audit.jsonl 2>/dev/null | tr '\n' ' ')"
+fi
 pfctl -a tidegate -sr 2>/dev/null | grep -q "<tidegate_open>" \
     && pass "and our rules are back" || fail "and our rules are back"
 
@@ -305,10 +338,12 @@ say "== 11. selftest while the daemon runs (docs/09 E3)"
 # Three runs at whatever point of the daemon's 30 s cycle they land: before
 # the lease, a tick during the test lifted its block (false NOT ENFORCED).
 for run in 1 2 3; do
-    if "$CTL" selftest --client this-mac --policy /etc/tidegate/policy.json --commit >/dev/null 2>&1; then
+    if output="$("$CTL" selftest --client this-mac --policy /etc/tidegate/policy.json --commit 2>&1)"; then
         pass "selftest $run proven with the daemon running"
     else
         fail "selftest $run proven with the daemon running"
+        printf '%s\n' "$output" | grep -E '^(before|during|after|  +another|  +connection|[A-Z_]+:)' \
+            | while read -r line; do say "   $line"; done
     fi
     sleep $(( RANDOM % 20 ))
 done
