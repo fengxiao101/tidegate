@@ -140,6 +140,7 @@ Closed on 2026-12-14:
 | E4 | A *replaced* anchor is now noticed (2026-12-15) as well as an emptied one: our ruleset as pf prints it (`pfctl -nv`) is compared with pf's live listing (`-sr`), and a difference is recorded in the ledger and restored by the same apply. Unmeasured: that `-sr` prints exactly what `-nv` does; if not, each distinct listing is still reported only once per run | Low | fixed in code; needs VM | Run `pfctl -a tidegate -f` with altered rules in the VM and read the ledger |
 | E5 | Root defeats the layer; the boot window before the first tick; the Login Items switch | n/a | accepted | Documented in `macos/README.md` |
 | E6 | Small parsing differences between the box and the Mac (duplicate keys, BOM, whitespace) | Low | accepted | Recorded in the roadmap |
+| E8 | **The daemon ran out of file descriptors.** Each tool it ran (`pfctl`, `ipconfig`, `ifconfig`) leaked its two output pipes, because Foundation closes a Pipe only when it frees it and the daemon's loop has no autorelease pool. About two hours in it hit "Too many open files", could not write its rules or status, and reported a problem until restarted (VM, 2026-12-15 overnight). Fixed 2026-12-16: `Subprocess` closes its pipe ends, measured at 0 leaked over 60 runs of every per-tick tool; `SubprocessTests` holds it | High | fixed in code; needs VM | Leave the VM install running overnight with the gate on and check `phase` and `lsof -p` for the daemon the next morning |
 
 ## Router box
 

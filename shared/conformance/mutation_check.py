@@ -94,6 +94,7 @@ DIAGNOSTICS_SWIFT = ROOT / "macos/Sources/TidegateCore/Diagnostics.swift"
 SELFTEST_SWIFT = ROOT / "macos/Sources/TidegateCore/SelfTest.swift"
 DAEMON_TICK_SWIFT = ROOT / "macos/Sources/TidegateCore/DaemonTick.swift"
 STOPPED_SWIFT = ROOT / "macos/Sources/TidegateCore/StoppedPrograms.swift"
+SUBPROCESS_SWIFT = ROOT / "macos/Sources/TidegateCore/Subprocess.swift"
 
 # (language, file, description, find, replace)
 class Mutation(NamedTuple):
@@ -982,6 +983,11 @@ _TABLE = [
     ("swift", STOPPED_SWIFT, "stopped: a flood of programs grows the list without bound",
      "        let overflow = entries.count - Self.maximum",
      "        let overflow = 0", "full"),
+
+    # --- resources the daemon holds for weeks ---------------------------------
+    ("swift", SUBPROCESS_SWIFT, "subprocess: our pipe ends are left for Foundation to close",
+     "        try? out.fileHandleForReading.close()\n        try? err.fileHandleForReading.close()\n",
+     "", "full"),
 ]
 MUTATIONS = [Mutation(*row) for row in _TABLE]
 

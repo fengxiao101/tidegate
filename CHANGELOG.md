@@ -6,6 +6,13 @@ will be listed here.
 
 ## Unreleased
 
+### Fixed after the fourth VM run (2026-12-16)
+
+- **The service no longer runs out of file descriptors.** Every system tool
+  it ran left two pipe ends open; about two hours after starting it could not
+  write its rules ("Too many open files") and showed a problem. It now closes
+  them, and a test fails if a run leaves any open (docs/09 E8).
+
 ### The gate's first run as root (2026-12-15, in a VM)
 
 - **Measured working:** Set Up's self-test, pause and timed pause, the gate

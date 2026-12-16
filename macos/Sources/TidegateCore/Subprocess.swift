@@ -5,7 +5,13 @@
 //   - stdout and stderr are read at the same time. Read one after the other,
 //     a tool that fills the second pipe (a few KB) blocks writing to it
 //     while we wait on the first, and both hang for good;
-//   - stdin is always closed, so a tool reading `-f -` sees its input end.
+//   - stdin is always closed, so a tool reading `-f -` sees its input end;
+//   - our ends of the pipes are closed before returning.
+//
+// GOTCHA: a Pipe's handles close only when Foundation frees them, and a loop
+// with no autorelease pool (the daemon's) never does. Left to that, every
+// run leaked two descriptors, and the daemon hit "Too many open files" about
+// two hours in, failing closed (docs/09, E8).
 
 import Foundation
 
@@ -36,9 +42,12 @@ public enum Subprocess {
         try? stdin.fileHandleForWriting.close()
         let stdout = out.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
+        let errors = stderr()
+        try? out.fileHandleForReading.close()
+        try? err.fileHandleForReading.close()
         return Result(status: process.terminationStatus,
                       stdout: String(decoding: stdout, as: UTF8.self),
-                      stderr: String(decoding: stderr(), as: UTF8.self))
+                      stderr: String(decoding: errors, as: UTF8.self))
     }
 
     /// Reads a pipe to its end on another thread; the result waits for it.
