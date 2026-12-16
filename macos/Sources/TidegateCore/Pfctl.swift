@@ -53,6 +53,12 @@ public protocol PfLoader: Sendable {
     /// ("port 68" reads back as "port = 68"). Table declarations are left
     /// out: a live listing does not show them. Needs no root.
     func normalized(_ ruleset: String) throws -> [String]
+    /// End every connection pf is tracking (`-F states`). Root only.
+    /// GOTCHA: packets of a connection pf already tracks skip the rules, so
+    /// a block loaded over the gate's `keep state` passes stops only NEW
+    /// connections; ones opened while the gate was open carry on (VM run 5,
+    /// 2026-12-16). macOS's pfctl cannot pick states by rule, so all go.
+    func cutOpenConnections() throws
     /// Is pf filtering at all? Root only.
     func isEnabled() throws -> Bool
     /// Turn pf on if it is off. True if this call is what turned it on.
@@ -139,6 +145,14 @@ public struct Pfctl: PfLoader, GateSwitch, AwayRules, Sendable {
         let result = try run(["-a", PfRuleset.anchor, "-f", "-"], input: ruleset)
         guard result.status == 0 else {
             throw PfctlError("could not load the ruleset: \(result.complaint)")
+        }
+    }
+
+    public func cutOpenConnections() throws {
+        if dryRun { return }
+        let result = try run(["-F", "states"])
+        guard result.status == 0 else {
+            throw PfctlError("could not end open connections: \(result.complaint)")
         }
     }
 

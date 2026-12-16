@@ -71,6 +71,14 @@ private final class FakePfctl: PfLoader, @unchecked Sendable {
 
     func persistedRuleset() -> String? { persisted.last }
 
+    var cuts = 0
+    var cutFails = false
+    func cutOpenConnections() throws {
+        if cutFails { throw PfctlError("pfctl: Operation not permitted") }
+        cuts += 1
+        calls.append("cut")
+    }
+
     func configReferencesAnchor() throws -> Bool { configReferenced }
 
     func configLoadsAnchorFile() throws -> Bool { loadsAnchorFile }
@@ -276,8 +284,30 @@ final class MacAgentTests: XCTestCase {
         // next boot; the reverse would make a reboot undo a block.
         let pfctl = FakePfctl()
         _ = try agent(pfctl).apply(at: mondayTenAM, commit: true)
-        XCTAssertEqual(pfctl.calls, ["persist", "load"])
+        XCTAssertEqual(pfctl.calls, ["persist", "load", "cut"], "a block starting cuts after it loads")
         XCTAssertEqual(pfctl.persisted, pfctl.loaded)
+    }
+
+    /// VM run 5 (2026-12-16): a connection the gate let through kept carrying
+    /// data under a block, because pf's state for it skips the rules. A block
+    /// starting ends open connections; ticks within it, and the gate, do not.
+    func testABlockStartingEndsOpenConnectionsOnce() throws {
+        let pfctl = FakePfctl()
+        let subject = try agent(pfctl)
+        _ = try subject.apply(at: mondayOnePM, commit: true, gate: true)
+        XCTAssertEqual(pfctl.cuts, 0, "the gate closing stops new connections only, by design")
+        _ = try subject.apply(at: mondayOnePM, commit: true, quickPause: true, gate: true)
+        XCTAssertEqual(pfctl.cuts, 1, "a pause over the gate ends what the gate let through")
+        _ = try subject.apply(at: mondayOnePM, commit: true, quickPause: true, gate: true)
+        XCTAssertEqual(pfctl.cuts, 1, "the next tick of the same block cuts nothing")
+    }
+
+    func testABlockThatCannotEndOpenConnectionsSaysSo() throws {
+        let pfctl = FakePfctl()
+        pfctl.cutFails = true
+        let applied = try agent(pfctl).apply(at: mondayTenAM, commit: true)
+        XCTAssertTrue(applied.notEnforcing?.contains("still carry data") == true,
+                      applied.notEnforcing ?? "nil")
     }
 
     func testAFailedPersistStillEndsUpBlocking() throws {

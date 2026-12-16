@@ -12,6 +12,10 @@ will be listed here.
   it ran left two pipe ends open; about two hours after starting it could not
   write its rules ("Too many open files") and showed a problem. It now closes
   them, and a test fails if a run leaves any open (docs/09 E8).
+- **A block now ends connections that were already open.** With the gate
+  on, a connection opened while it was open kept carrying data through a
+  pause or a scheduled block, because pf lets a connection it already
+  tracks skip the rules. Starting a block now ends them, once (docs/09 E9).
 - **`selftest` with the gate on no longer reads as NOT RESTORED.** Putting
   the rules back emptied the gate's tables until the service's next tick,
   up to 30 s of closed internet. The test now wakes the service as it

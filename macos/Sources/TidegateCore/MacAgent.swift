@@ -278,7 +278,6 @@ public struct MacAgent {
         case .failed(let note): problems.append(note)
         }
 
-        let notEnforcing = problems.isEmpty ? nil : problems.joined(separator: "; ")
         let tampered = noticeIfOurRulesWereRemoved(repairedReference: repaired != nil,
                                                    pfIsHealthy: problems.isEmpty)
 
@@ -289,6 +288,7 @@ public struct MacAgent {
         // Asked before the attempt: persistThenLoad writes the intended rules
         // down before the load that fails.
         let wasFailedClosed = MacAgent.isFailedClosed(pfctl)
+        let before = pfctl.persistedRuleset()
         do {
             try pfctl.persistThenLoad(text)
         } catch {
@@ -305,6 +305,15 @@ public struct MacAgent {
                 )
             }
         }
+        let blocking = mode == .blockAll || panickedWith != nil
+        if blocking && loaded != before {
+            do {
+                try pfctl.cutOpenConnections()
+            } catch {
+                problems.append("connections open before the block still carry data: \(error)")
+            }
+        }
+        let notEnforcing = problems.isEmpty ? nil : problems.joined(separator: "; ")
         return Applied(
             mode: mode, ruleset: loaded, committed: true,
             panickedWith: panickedWith, notEnforcing: notEnforcing, repaired: repaired,
@@ -452,7 +461,10 @@ public struct MacAgent {
         // Loading the rules is still worth doing — they bite the moment pf
         // comes back.
         _ = try? pfctl.enableIfNeeded()
+        let wasAlready = isFailedClosed(pfctl)
         try pfctl.persistThenLoad(panic)
+        // A block cuts what is already open, or it only stops new ones.
+        if !wasAlready { try? pfctl.cutOpenConnections() }
         return panic
     }
 

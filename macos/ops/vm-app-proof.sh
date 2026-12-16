@@ -77,35 +77,51 @@ stopped_field() {
 
 # launchd_fetch TOOL...: run a download as a launchd job (how malware runs,
 # not you) and print "ok" if it connected at all within 15 s.
-# GOTCHA: `launchctl submit` restarts a job each time it exits, and in the VM
-# (2026-12-15) one outlived `launchctl remove` and kept answering a later
-# check under the same label. So: a label and output file per job, removal
-# by both commands, and every label kept for the cleanup.
+# GOTCHA: `launchctl submit` keeps a job alive, restarting it each time it
+# exits, and its jobs outlived `remove` in the VM: run 5 (2026-12-16) still
+# saw earlier runs' downloads every second. So each job is a plist that
+# runs once (KeepAlive false), loaded and unloaded by bootstrap/bootout.
 LAST_JOB_OUT=""
 launchd_fetch() {
     local label="$JOB.$RANDOM$RANDOM"
-    local out="/var/tmp/$label.out"
+    local out="/var/tmp/$label.out" plist="/var/tmp/$label.plist"
     echo "$label" >> "$JOBS_FILE"
-    launchctl submit -l "$label" -o "$out" -- /bin/sh -c "$* >/dev/null 2>&1 && echo ok"
+    # plutil, not PlistBuddy: PlistBuddy strips the quotes inside a value.
+    plutil -create xml1 "$plist" >/dev/null
+    plutil -insert Label -string "$label" "$plist" >/dev/null
+    plutil -insert ProgramArguments -array "$plist" >/dev/null
+    local argument
+    for argument in /bin/sh -c "$* >/dev/null 2>&1 && echo ok"; do
+        plutil -insert ProgramArguments -string "$argument" -append "$plist" >/dev/null
+    done
+    plutil -insert RunAtLoad -bool true "$plist" >/dev/null
+    plutil -insert KeepAlive -bool false "$plist" >/dev/null
+    plutil -insert StandardOutPath -string "$out" "$plist" >/dev/null
+    launchctl bootstrap system "$plist" >/dev/null 2>&1
     sleep 15
     stop_job "$label"
+    rm -f "$plist"
     grep -q ok "$out" 2>/dev/null && echo ok
     head -c 200 "$out" > /var/tmp/tidegate-last-job.out 2>/dev/null
 }
 stop_job() {
-    launchctl remove "$1" 2>/dev/null
     launchctl bootout "system/$1" 2>/dev/null
+    launchctl remove "$1" 2>/dev/null   # a `submit` job from an older proof
 }
-# Every job of ours launchd still holds, from this run or an earlier one.
-# GOTCHA: `submit` jobs relaunch when they exit, and run 4 (2026-12-16)
-# found older runs' jobs still connecting every few seconds, muddying the
-# checks; the labels file only knows this run's.
+# Every job of ours launchd still holds, from this run or an earlier one,
+# by both of launchd's listings: the labels file only knows this run's.
 stop_all_jobs() {
     local label count=0
-    for label in $(launchctl list | awk -v prefix="$JOB." 'index($3, prefix) == 1 {print $3}'); do
+    for label in $( { launchctl list; launchctl print system; } 2>/dev/null \
+                    | grep -oE "$JOB\.[0-9]+" | sort -u ); do
         stop_job "$label"; count=$((count + 1))
     done
     echo "$count"
+}
+# Downloads to the proof's own targets that nothing of this run started:
+# evidence for the checks they would muddy.
+stray_probes() {
+    ps -axo pid,ppid,command | grep -E "example\.com|17\.253\.144\.10" | grep -v grep
 }
 
 wait_for() {   # wait_for "plutil-path" value seconds: prints seconds taken
@@ -142,6 +158,7 @@ cleanup() {
 trap cleanup EXIT
 leftover="$(stop_all_jobs)"
 (( leftover > 0 )) && say "   stopped $leftover test jobs left by an earlier run"
+stray_probes | while read -r line; do say "   still running from before: $line"; done
 sleep 1
 LOCAL_PORT="$(cat "$PORT_FILE")"
 [[ -n "$LOCAL_PORT" ]] || { echo "the localhost test server did not start" >&2; exit 2; }

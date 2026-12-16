@@ -993,6 +993,12 @@ _TABLE = [
     ("swift", SELFTEST_SWIFT, "selftest: the daemon is woken while the lease still keeps it away",
      "        leasePath.map(SelfTestLease.release(path:))\n        afterRestore()",
      "        afterRestore()\n        leasePath.map(SelfTestLease.release(path:))", "full"),
+    ("swift", AGENT_SWIFT, "block: open connections are left running when a block starts",
+     "        if blocking && loaded != before {", "        if false {", "full"),
+    ("swift", AGENT_SWIFT, "block: every tick of a block cuts connections again",
+     "        if blocking && loaded != before {", "        if blocking {", "full"),
+    ("swift", AGENT_SWIFT, "block: a failed cut is not reported",
+     '                problems.append("connections open before the block still carry data: \\(error)")\n', "", "full"),
     ("swift", TRAFFIC_SWIFT, "report: a launchd job's shell hides that launchd started it (A9)",
      "            if parentPID != 1, parent(parentPID) == 1 {", "            if false {", "full"),
 ]

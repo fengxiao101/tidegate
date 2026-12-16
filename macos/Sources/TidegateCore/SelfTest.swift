@@ -213,6 +213,10 @@ public struct SelfTest {
         // A failed load throws from here having changed nothing; once it has
         // loaded, nothing before restore() can throw.
         try agent.pfctl.load(PfRuleset.build(policy: agent.policy, mode: .blockAll))
+        // As every block starts (MacAgent.apply): without it, connections
+        // the gate let through carry on, and the held one proves it. A
+        // failure here is not hidden: the held connection then reports it.
+        try? agent.pfctl.cutOpenConnections()
         during = survey()
         other = ExternalProbe.run(timeout: Int(timeout))
         if case .responded = baseline {

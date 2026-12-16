@@ -114,6 +114,16 @@ Closed on 2026-12-14 (see the CHANGELOG):
     named (W3). Both fixed in the proof;
   - **not yet explained:** E3 (likely the gate's tables, fixed; see E3)
     and E4's swap. The proof now prints the evidence for both.
+- **Run 5 (2026-12-16), 46 passed, 4 failed:**
+  - **measured working:** everything run 4 measured, plus E4 (a swapped
+    anchor recorded and restored), the report counting refusals, and A9
+    (the report names the launchd job behind a shell);
+  - **found, E9:** with the gate on, a connection opened while it was open
+    kept carrying data under a full block (all three selftests). Fixed;
+  - **the test's fault:** the watch-week probe. Earlier runs' launchd jobs
+    were still connecting every second (`launchctl submit` keeps jobs
+    alive). The proof now runs each job once from a plist and sweeps
+    leftovers from both of launchd's listings.
 
 
 Closed on 2026-12-14:
@@ -155,6 +165,7 @@ Closed on 2026-12-14:
 | E5 | Root defeats the layer; the boot window before the first tick; the Login Items switch | n/a | accepted | Documented in `macos/README.md` |
 | E6 | Small parsing differences between the box and the Mac (duplicate keys, BOM, whitespace) | Low | accepted | Recorded in the roadmap |
 | E8 | **The daemon ran out of file descriptors.** Each tool it ran (`pfctl`, `ipconfig`, `ifconfig`) leaked its two output pipes, because Foundation closes a Pipe only when it frees it and the daemon's loop has no autorelease pool. About two hours in it hit "Too many open files", could not write its rules or status, and reported a problem until restarted (VM, 2026-12-15 overnight). Fixed 2026-12-16: `Subprocess` closes its pipe ends, measured at 0 leaked over 60 runs of every per-tick tool; `SubprocessTests` holds it | High | fixed in code; needs VM | Leave the VM install running overnight with the gate on and check `phase` and `lsof -p` for the daemon the next morning |
+| E9 | **A block did not end connections the gate had let through.** The gate passes with `keep state`, and pf lets packets of a tracked connection skip the rules, so a pause, a scheduled block or fail-closed loaded over the gate stopped only new connections (VM run 5, 2026-12-16: selftest's held connection kept carrying data, three times). Fixed 2026-12-16: a block starting ends every connection pf tracks (`pfctl -F states`; macOS's pfctl cannot pick them by rule), once per block, not per tick; a failure is reported as not enforcing. The gate closing still cuts nothing, by design. Side effect: starting a block also ends open local-network and VM connections once, which reconnect | High | fixed in code; needs VM | VM run 6: section 11 passes, and the pause checks still keep localhost and the gateway |
 
 ## Router box
 
