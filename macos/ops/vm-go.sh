@@ -18,6 +18,9 @@ OUT="$SHARE/runs/$(date -u +%Y%m%dT%H%M%SZ)"
 
 rm -rf "$WORK" && cp -R "$SHARE" "$WORK" || { echo "could not copy the shared folder" >&2; exit 1; }
 rm -rf "$WORK/runs"
+# Marks the start, so the host can tell a run is under way and keep the VM
+# in use: 5 idle minutes and the gate counts you away (Presence.swift).
+mkdir -p "$OUT" && date -u > "$OUT/started"
 sudo "$WORK/vm-upgrade-and-prove.sh"
 result=$?
 

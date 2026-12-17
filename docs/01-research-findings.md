@@ -1264,3 +1264,20 @@ platform facts it turned up.
   in front arrive correctly. Clicks arrive either way.
 - **A LaunchAgent's `curl` while away:** refused and logged by the gate,
   with the report naming it ("general-tool-online", "refused").
+
+## 28. Faking presence, and where `launchctl submit` puts a job (2026-12-17)
+
+- **`caffeinate -u` does not reset `HIDIdleTime`.** On the host (macOS
+  27.2), idle read 10.3 s before `caffeinate -u -t 1` and 11.4 s after.
+  So declaring user activity, which any program may do, does not make the
+  daemon think you are present. Only real input resets it.
+- **`launchctl submit` as a user goes to `gui/UID`**: the job shows in
+  `launchctl list` and `launchctl print gui/501`, not in `user/501` or
+  `system`, and `launchctl remove` stops it. Under `sudo` from Terminal in
+  the VM, the proof's `submit` jobs were not in `launchctl list` or
+  `print system` either, yet respawned every 10 s for 17 hours (run 6):
+  most likely the same login domain. Unconfirmed until the widened sweep
+  reports them.
+- **perl frees an unkept socket at once:**
+  `IO::Socket::INET->new(...) or exit 1; sleep 3` connects and closes
+  before the sleep; `my $s = ...` holds it (checked with `lsof`).

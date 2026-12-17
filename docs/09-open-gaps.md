@@ -124,6 +124,21 @@ Closed on 2026-12-14 (see the CHANGELOG):
     were still connecting every second (`launchctl submit` keeps jobs
     alive). The proof now runs each job once from a plist and sweeps
     leftovers from both of launchd's listings.
+- **Run 6 (2026-12-17), 42 passed, 8 failed, all the test's fault:**
+  - **measured working:** E4 and G14 again, and the pause still keeps
+    localhost and the gateway with E9's connection cut in place;
+  - **nobody touched the VM** after the password, so step 0b never learned
+    Terminal (both "download you started" checks failed with it), and five
+    minutes in the gate rightly counted the VM as away: Strict off stayed
+    closed, and all three selftests found nothing reachable before
+    blocking. The selftest now runs in the watch week, open either way;
+    the other checks print the idle time when they fail;
+  - **the watch-week probe** dropped its socket at once (perl frees an
+    unkept one), in runs 4 to 6: that, not W3, is why it went unlisted.
+    Fixed; W3 itself is unchanged;
+  - **run 5's `launchctl submit` jobs were still respawning:** they live
+    in the login session's domain (gui/UID), which the sweep did not read.
+    It now reads system, gui and user. E3/E9 in the VM need run 7.
 
 
 Closed on 2026-12-14:
@@ -165,7 +180,7 @@ Closed on 2026-12-14:
 | E5 | Root defeats the layer; the boot window before the first tick; the Login Items switch | n/a | accepted | Documented in `macos/README.md` |
 | E6 | Small parsing differences between the box and the Mac (duplicate keys, BOM, whitespace) | Low | accepted | Recorded in the roadmap |
 | E8 | **The daemon ran out of file descriptors.** Each tool it ran (`pfctl`, `ipconfig`, `ifconfig`) leaked its two output pipes, because Foundation closes a Pipe only when it frees it and the daemon's loop has no autorelease pool. About two hours in it hit "Too many open files", could not write its rules or status, and reported a problem until restarted (VM, 2026-12-15 overnight). Fixed 2026-12-16: `Subprocess` closes its pipe ends, measured at 0 leaked over 60 runs of every per-tick tool; `SubprocessTests` holds it | High | fixed in code; needs VM | Leave the VM install running overnight with the gate on and check `phase` and `lsof -p` for the daemon the next morning |
-| E9 | **A block did not end connections the gate had let through.** The gate passes with `keep state`, and pf lets packets of a tracked connection skip the rules, so a pause, a scheduled block or fail-closed loaded over the gate stopped only new connections (VM run 5, 2026-12-16: selftest's held connection kept carrying data, three times). Fixed 2026-12-16: a block starting ends every connection pf tracks (`pfctl -F states`; macOS's pfctl cannot pick them by rule), once per block, not per tick; a failure is reported as not enforcing. The gate closing still cuts nothing, by design. Side effect: starting a block also ends open local-network and VM connections once, which reconnect | High | fixed in code; needs VM | VM run 6: section 11 passes, and the pause checks still keep localhost and the gateway |
+| E9 | **A block did not end connections the gate had let through.** The gate passes with `keep state`, and pf lets packets of a tracked connection skip the rules, so a pause, a scheduled block or fail-closed loaded over the gate stopped only new connections (VM run 5, 2026-12-16: selftest's held connection kept carrying data, three times). Fixed 2026-12-16: a block starting ends every connection pf tracks (`pfctl -F states`; macOS's pfctl cannot pick them by rule), once per block, not per tick; a failure is reported as not enforcing. The gate closing still cuts nothing, by design. Side effect: starting a block also ends open local-network and VM connections once, which reconnect | High | fixed in code; needs VM | VM run 7: section 11 passes (run 6 confirmed the pause still keeps localhost and the gateway) |
 
 ## Router box
 

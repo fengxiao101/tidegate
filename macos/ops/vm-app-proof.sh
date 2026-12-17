@@ -64,6 +64,10 @@ gateway()      { route -n get default 2>/dev/null | awk '/gateway/ {print $2}'; 
 lan_up()       { ping -c 1 -t 3 "$(gateway)"; }
 has_address()  { [[ -n "$(ipconfig getifaddr en0)" ]]; }
 pf_table()     { pfctl -a tidegate -t "$1" -T show 2>/dev/null; }
+# Seconds since the last keyboard or mouse input: the daemon's presence
+# signal. 300 s without any and the gate counts you away (Presence.swift).
+idle_seconds() { ioreg -c IOHIDSystem | awk '/HIDIdleTime/ {print int($NF / 1000000000); exit}'; }
+say_idle()     { say "   no input in the VM for $(idle_seconds) s (away after 300 s)"; }
 
 # stopped_field NAME KEY: KEY of the entry named NAME in Stopped recently.
 stopped_field() {
@@ -77,9 +81,9 @@ stopped_field() {
 
 # launchd_fetch TOOL...: run a download as a launchd job (how malware runs,
 # not you) and print "ok" if it connected at all within 15 s.
-# GOTCHA: `launchctl submit` keeps a job alive, restarting it each time it
-# exits, and its jobs outlived `remove` in the VM: run 5 (2026-12-16) still
-# saw earlier runs' downloads every second. So each job is a plist that
+# GOTCHA: `launchctl submit` keeps a job alive, restarting it every 10 s
+# after it exits, and its jobs outlived `remove` in the VM: run 6
+# (2026-12-17) still saw run 5's downloads. So each job is a plist that
 # runs once (KeepAlive false), loaded and unloaded by bootstrap/bootout.
 LAST_JOB_OUT=""
 launchd_fetch() {
@@ -104,16 +108,24 @@ launchd_fetch() {
     grep -q ok "$out" 2>/dev/null && echo ok
     head -c 200 "$out" > /var/tmp/tidegate-last-job.out 2>/dev/null
 }
+# GOTCHA: under sudo from Terminal, `launchctl submit` and `list` work in
+# your login session's domain (gui/UID), not system: run 6's sweep of
+# `list` and `print system` found none of run 5's jobs. Look in all three.
+CONSOLE_UID="$(stat -f %u /dev/console)"
+JOB_DOMAINS="system gui/$CONSOLE_UID user/$CONSOLE_UID"
 stop_job() {
-    launchctl bootout "system/$1" 2>/dev/null
+    local domain
+    for domain in $JOB_DOMAINS; do launchctl bootout "$domain/$1" 2>/dev/null; done
     launchctl remove "$1" 2>/dev/null   # a `submit` job from an older proof
+    launchctl asuser "$CONSOLE_UID" launchctl remove "$1" 2>/dev/null
 }
-# Every job of ours launchd still holds, from this run or an earlier one,
-# by both of launchd's listings: the labels file only knows this run's.
+# Every job of ours launchd still holds, from this run or an earlier one:
+# the labels file only knows this run's. The oldest proofs used $JOB bare.
 stop_all_jobs() {
-    local label count=0
-    for label in $( { launchctl list; launchctl print system; } 2>/dev/null \
-                    | grep -oE "$JOB\.[0-9]+" | sort -u ); do
+    local label domain count=0
+    for label in $( { launchctl list; launchctl asuser "$CONSOLE_UID" launchctl list
+                      for domain in $JOB_DOMAINS; do launchctl print "$domain"; done
+                    } 2>/dev/null | grep -oE "$JOB(\.[0-9]+)?" | sort -u ); do
         stop_job "$label"; count=$((count + 1))
     done
     echo "$count"
@@ -159,6 +171,9 @@ trap cleanup EXIT
 leftover="$(stop_all_jobs)"
 (( leftover > 0 )) && say "   stopped $leftover test jobs left by an earlier run"
 stray_probes | while read -r line; do say "   still running from before: $line"; done
+sleep 11   # one launchd restart interval: anything still respawning shows now
+[[ -n "$(stray_probes)" ]] \
+    && say "   old test downloads still respawn: restart the VM once, or the watch-week check reads them"
 sleep 1
 LOCAL_PORT="$(cat "$PORT_FILE")"
 [[ -n "$LOCAL_PORT" ]] || { echo "the localhost test server did not start" >&2; exit 2; }
@@ -177,9 +192,10 @@ for _ in $(seq 1 90); do grep -q com.apple.Terminal "$KNOWN" 2>/dev/null && brea
 if grep -q com.apple.Terminal "$KNOWN" 2>/dev/null; then
     pass "Terminal is an app you use"
     printf '\a'
-    say "   >>> nothing more needs you: you can leave the VM now <<<"
+    say "   >>> keep using the VM now and then: 5 idle minutes and you count as away <<<"
 else
     fail "Terminal is an app you use (no input in Terminal after the menu app opened?)"
+    say_idle
 fi
 
 say "== 1. quick pause"
@@ -277,8 +293,9 @@ wait_for gate.open true 10 >/dev/null && pass "open while away in the watch week
 # perl, not curl: curl is already listed as really stopped (above), and a
 # real refusal outranks a watch note. It holds the connection 3 s: the
 # owner is looked up once a second, and one that has already closed cannot
-# be named (run 4; docs/09 W3).
-[[ "$(launchd_fetch /usr/bin/perl -MIO::Socket::INET -e "'IO::Socket::INET->new(PeerAddr=>\"example.com:80\",Timeout=>8) or exit 1; sleep 3'")" == ok ]] \
+# be named (run 4; docs/09 W3). Kept in $s: an unkept socket closes at once
+# (run 6).
+[[ "$(launchd_fetch /usr/bin/perl -MIO::Socket::INET -e "'my \$s = IO::Socket::INET->new(PeerAddr=>\"example.com:80\",Timeout=>8) or exit 1; sleep 3'")" == ok ]] \
     && pass "a launchd job's connection goes through while watching" \
     || { fail "a launchd job's connection goes through while watching"
          say "   job printed: '$(cat /var/tmp/tidegate-last-job.out 2>/dev/null)'"
@@ -324,7 +341,8 @@ fi
     && fail "the same download from a launchd job is refused in Strict" \
     || pass "the same download from a launchd job is refused in Strict"
 "$CTL" gate strict off --commit >/dev/null
-wait_for gate.open true 10 >/dev/null && pass "open again with Strict off" || fail "open again with Strict off"
+wait_for gate.open true 10 >/dev/null && pass "open again with Strict off" \
+    || { fail "open again with Strict off"; say_idle; }
 
 say "== 10. a replaced anchor is noticed and restored (docs/09 E4)"
 # First the false alarm E4 could raise: pf printing our rules differently
@@ -354,6 +372,10 @@ pfctl -a tidegate -sr 2>/dev/null | grep -q "<tidegate_open>" \
 say "== 11. selftest while the daemon runs (docs/09 E3)"
 # Three runs at whatever point of the daemon's 30 s cycle they land: before
 # the lease, a tick during the test lifted its block (false NOT ENFORCED).
+# In the watch week, so the gate is open whether or not anyone has touched
+# the VM lately: closed, every run said "already offline" (run 6).
+"$CTL" gate watch 10 --commit >/dev/null
+wait_for gate.open true 10 >/dev/null || { say "   the gate did not open for the selftest"; say_idle; }
 for run in 1 2 3; do
     if output="$("$CTL" selftest --client this-mac --policy /etc/tidegate/policy.json --commit 2>&1)"; then
         pass "selftest $run proven with the daemon running"
@@ -364,6 +386,7 @@ for run in 1 2 3; do
     fi
     sleep $(( RANDOM % 20 ))
 done
+"$CTL" gate watch 0 --commit >/dev/null
 
 # Readable copies: the originals are root's, and these go back to the host.
 cp /var/log/tidegate-setup.log /var/log/tidegate.log "$(dirname "$LOG")/" 2>/dev/null \
