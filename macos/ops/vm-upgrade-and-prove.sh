@@ -62,6 +62,10 @@ if [[ -x "$UNINSTALLER" ]]; then
     sleep 3
     "$UNINSTALLER" --commit || { say "the old install would not uninstall; stopping"; exit 1; }
 fi
+# Stopped recently outlives an uninstall. A program really stopped in an
+# earlier run outranks this run's watch note for it (StoppedPrograms.add),
+# which failed the watch-week check in runs 4 to 8. Start each run empty.
+rm -f /var/db/tidegate/stopped.json
 
 say "== setting up this build"
 # What the menu's Set Up runs (AdminCommand.setUp): pin this app's own

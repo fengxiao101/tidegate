@@ -304,7 +304,7 @@ wait_for gate.open true 10 >/dev/null && pass "open while away in the watch week
              && say "   the same connection run directly, not by launchd: connects" \
              || say "   the same connection run directly, not by launchd: fails too"; }
 noted=no
-for _ in $(seq 1 10); do grep -q '"wouldHave" : true' "$STOPPED" && { noted=yes; break; }; sleep 1; done
+for _ in $(seq 1 10); do [[ "$(stopped_field perl wouldHave)" == true ]] && { noted=yes; break; }; sleep 1; done
 [[ "$noted" == yes ]] && pass "and it is listed as would-have-stopped" \
     || { fail "and it is listed as would-have-stopped"
          # No trace line at all: the passed connection never reached judging.

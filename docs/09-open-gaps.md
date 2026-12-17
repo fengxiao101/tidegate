@@ -149,6 +149,13 @@ Closed on 2026-12-14 (see the CHANGELOG):
     and held it 3 s, yet Stopped recently got no watch entry. The daemon
     now traces its watch judging under the debug flag, and the proof
     prints that trace and the list when the check fails. Needs run 8.
+- **Run 8 (2026-12-17), 1 failed, the test's fault:** the trace showed
+  the watch judging the probe at once ("perl, background, would refuse")
+  and noting it. But Stopped recently already held perl as really
+  stopped, from earlier runs (the list outlives an uninstall), and a real
+  refusal outranks a watch note by design. The launcher now empties the
+  list before each run, and the check reads perl's own entry. The watch
+  week itself works.
 
 
 Closed on 2026-12-14:
