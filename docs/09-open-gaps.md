@@ -156,6 +156,13 @@ Closed on 2026-12-14 (see the CHANGELOG):
   refusal outranks a watch note by design. The launcher now empties the
   list before each run, and the check reads perl's own entry. The watch
   week itself works.
+- **Run 9 (2026-12-17): PROVEN, 50 passed, 0 failed.** The first run
+  with every check passing: pauses, the gate present and away, level 3,
+  G14, the daily report with A9, Stopped recently without Allow for
+  macOS's tools, the watch week's would-have-stopped note, remote access
+  and DHCP, Strict, E4's replaced anchor, and E3/E9's three selftests
+  with the daemon running. Still needs a person at the keyboard (or
+  input into the VM) every few minutes: 5 idle minutes counts as away.
 
 
 Closed on 2026-12-14:
