@@ -286,6 +286,12 @@ say "== 7. Stopped recently and the watch week (docs/08 §6.7)"
 [[ "$(stopped_field curl allowable)" == false ]] \
     && pass "curl, a tool built into macOS, is not offered Allow" \
     || fail "curl, a tool built into macOS, is not offered Allow"
+# A11: two launchd curls were refused above, three connections (example.com
+# by IPv4 and IPv6, Apple's address once). Each is retried about four times
+# in 12 s; counting retries made the menu say 106 where the report said 37.
+tries="$(stopped_field curl count)"
+(( ${tries:-99} <= 4 )) && pass "Stopped recently counts connections, not retries ($tries, A11)" \
+    || fail "Stopped recently counts connections, not retries (${tries:-none}, A11)"
 "$CTL" gate watch 10 --commit >/dev/null
 "$CTL" gate away 5 --commit >/dev/null
 sleep 3
