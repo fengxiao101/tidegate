@@ -59,6 +59,10 @@ final class AwayGateTests: XCTestCase {
         XCTAssertEqual(Destination.of("2001:db8::1"), .internet)
         XCTAssertEqual(Destination.of("2620:149:a44::1"), .appleNetwork, "Apple's IPv6 block")
         XCTAssertEqual(Destination.of("2620:14a::1"), .internet, "only 2620:149::/32 is Apple's")
+        XCTAssertEqual(Destination.of("2403:300:a30:f000::131"), .appleNetwork, "Apple's Asian IPv6 block")
+        XCTAssertEqual(Destination.of("2a01:b740:a42::1"), .appleNetwork, "Apple's European IPv6 block")
+        XCTAssertEqual(Destination.of("2403:301::1"), .internet, "only 2403:300::/32 is Apple's")
+        XCTAssertEqual(Destination.of("2600:1417:1800:383::124e"), .internet, "Akamai, which Apple shares")
         XCTAssertEqual(Destination.of("::1"), .loopback)
     }
 

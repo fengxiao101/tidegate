@@ -1294,3 +1294,18 @@ platform facts it turned up.
 - **Background clicks open a menu bar menu in a VirtualBuddy guest**, but
   it takes about 2 s to draw: capture after waiting, not straight away.
 
+## 30. Apple's other IPv6 blocks (2026-12-17)
+
+For docs/09 A12: in the demo recording, macOS's services were refused while
+away for `2403:300:a30:f000::131`, which the gate treated as the internet.
+The registries' records (RDAP, via [rdap.org](https://rdap.org/ip/2403:300::1),
+read 2026-12-17):
+
+- **`2403:300::/32`**: APNIC, "APPLE-SG", Apple South Asia Pte Ltd.
+- **`2a01:b740::/32`**: RIPE, "APPLE-INTERNET", Apple Distribution
+  International Ltd. §24 left this one out because the /32 itself could
+  not be confirmed then; its registry record confirms it.
+- **`2600:1400::/24`** and **`104.64.0.0/10`**: Akamai Technologies, which
+  served most of macOS's location lookups. Shared with every Akamai
+  customer, so never Apple's network for the gate.
+

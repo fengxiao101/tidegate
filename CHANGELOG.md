@@ -13,6 +13,12 @@ will be listed here.
   a program.
 - **The menu and the daily report now count the same way.** The menu
   counted each automatic retry of a blocked connection as another attempt.
+- **macOS's services reach Apple in Asia and Europe while you are away.**
+  Two of Apple's three IPv6 address blocks were missing, so on those
+  networks they waited until you were back.
+- **The menu tells macOS's own services from general tools.** macOS's
+  location service was called "a tool built into macOS", like curl.
+- **The plain daily report no longer repeats a sentence.**
 - **A one-minute demo video and GIF** of the real menu bar app, with the
   tools to remake them (`macos/ops/demo/`).
 

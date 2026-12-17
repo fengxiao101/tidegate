@@ -225,15 +225,25 @@ public enum Destination: Sendable {
     /// such as Tailscale, or a provider's carrier-grade NAT. Not the open
     /// internet, not quite your local network either.
     case sharedAddressSpace
-    /// Apple's own address blocks: 17.0.0.0/8, and 2620:149::/32 for IPv6
-    /// (an ARIN allocation to Apple, announced by its AS714; docs/01 §24).
-    /// Push, iCloud, time, Find My. Apple also serves from CDNs outside
-    /// them, which this does not cover.
+    /// Apple's own address blocks: 17.0.0.0/8, and its three IPv6 /32s
+    /// (`appleIPv6Blocks`). Push, iCloud, time, Find My. Apple also serves
+    /// from CDNs such as Akamai, shared with everyone, which this does not
+    /// cover: there macOS's services wait until you are back.
     case appleNetwork
     case internet
 }
 
 public extension Destination {
+    /// Apple's IPv6 allocations, one from each regional registry, as the
+    /// first four bytes of each /32 (registry records, docs/01 §24 and §30).
+    /// Missing the Asian one refused macOS's services there while you were
+    /// away (the demo recording, 2026-12-17).
+    static let appleIPv6Blocks: [[UInt8]] = [
+        [0x26, 0x20, 0x01, 0x49],   // 2620:149::/32, ARIN: Apple Inc.
+        [0x24, 0x03, 0x03, 0x00],   // 2403:300::/32, APNIC: Apple South Asia
+        [0x2a, 0x01, 0xb7, 0x40],   // 2a01:b740::/32, RIPE: Apple Distribution International
+    ]
+
     /// Where an address points, in the gate's terms.
     static func of(_ address: String) -> Destination {
         var v4 = in_addr()
@@ -255,7 +265,7 @@ public extension Destination {
             if b.prefix(15).allSatisfy({ $0 == 0 }) && b[15] == 1 { return .loopback }
             if b[0] == 0xfe && b[1] & 0xc0 == 0x80 { return .linkLocal }
             if b[0] & 0xfe == 0xfc { return .localNetwork }   // fc00::/7
-            if b[0...3] == [0x26, 0x20, 0x01, 0x49] { return .appleNetwork }   // 2620:149::/32
+            if appleIPv6Blocks.contains(Array(b[0...3])) { return .appleNetwork }
             return .internet
         }
         return .internet

@@ -403,6 +403,16 @@ final class AuditReportTests: XCTestCase {
                                       + "If you use it, keep it open for a few seconds next time, and it will be let through."))
     }
 
+    func testTheSameTipIsGivenOnce() {
+        // One program, run by you and by a background job: two findings, one
+        // sentence (the demo recording's report said it twice, docs/09 A13).
+        let yours = program("zoom.us", kind: .developer, signedBy: "BJ4HAAB9B3", startedByUser: true)
+        let background = program("zoom.us", kind: .developer, signedBy: "BJ4HAAB9B3")
+        let simple = AuditReport.build(day([entry(yours, allowed: false, away: true),
+                                            entry(background, allowed: false, away: true)])).simpleText()
+        XCTAssertEqual(simple.components(separatedBy: "“zoom.us” was kept offline").count - 1, 1)
+    }
+
     func testDurationsReadNaturally() {
         XCTAssertEqual(AuditReport.duration(59), "1 minute")
         XCTAssertEqual(AuditReport.duration(3600), "1 hour")

@@ -27,6 +27,10 @@ public struct StoppedProgram: Codable, Equatable, Sendable {
     public let identifier: String
     /// Signed by a developer (not Apple, not nobody): Allow is offered.
     public let allowable: Bool
+    /// Apple's only: a tool any script can run (`curl`), not one of macOS's
+    /// own services (`geod`). nil when its file was not known, and in lists
+    /// saved before 2026-12-17.
+    public var generalTool: Bool?
     /// Only noted, in the watch week: it was not actually stopped. False
     /// once it is stopped for real.
     public var wouldHave: Bool
@@ -35,12 +39,13 @@ public struct StoppedProgram: Codable, Equatable, Sendable {
     /// The latest server it asked for ("203.0.113.5:443"), as an example.
     public var lastServer: String
 
-    public init(family: String, name: String, identifier: String, allowable: Bool, wouldHave: Bool,
-                count: Int, last: Date, lastServer: String) {
+    public init(family: String, name: String, identifier: String, allowable: Bool,
+                generalTool: Bool? = nil, wouldHave: Bool, count: Int, last: Date, lastServer: String) {
         self.family = family
         self.name = name
         self.identifier = identifier
         self.allowable = allowable
+        self.generalTool = generalTool
         self.wouldHave = wouldHave
         self.count = count
         self.last = last
@@ -108,13 +113,17 @@ public final class StoppedPrograms: @unchecked Sendable {
                       at time: Date) -> StoppedProgram {
         let identifier: String
         var allowable = false
+        var generalTool: Bool?
         switch app.signer {
-        case .apple(let id), .unvouched(let id): identifier = id
+        case .apple(let id):
+            identifier = id
+            generalTool = path.isEmpty ? nil : Rules.isGeneralToolPath(path)
+        case .unvouched(let id): identifier = id
         case .developer(_, let id): identifier = id; allowable = true
         }
         return StoppedProgram(
             family: app.signer.family, name: ProgramLabel.displayName(path: path, fallback: identifier),
-            identifier: identifier, allowable: allowable, wouldHave: wouldHave,
+            identifier: identifier, allowable: allowable, generalTool: generalTool, wouldHave: wouldHave,
             count: 1, last: time, lastServer: server
         )
     }

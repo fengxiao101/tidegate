@@ -772,7 +772,13 @@ private struct StoppedRow: View {
         if program.allowable {
             signed = program.identifier
         } else if program.family.hasPrefix("apple:") {
-            signed = "a tool built into macOS: stays blocked"
+            // Said the same of macOS's location service as of curl, until
+            // the demo recording (docs/09 A12).
+            switch program.generalTool {
+            case true?: signed = "a tool built into macOS: stays blocked"
+            case false?: signed = "part of macOS: waits until you are back"
+            case nil: signed = "built into macOS: stays blocked"
+            }
         } else {
             signed = "unsigned: stays blocked"
         }

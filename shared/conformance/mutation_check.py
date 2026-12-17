@@ -960,8 +960,8 @@ _TABLE = [
      "            let work = chain[chain.startIndex..<app]",
      "            let work = chain[chain.startIndex...app]", "full"),
     ("swift", STOPPED_SWIFT, "allow: Apple's general tools (curl) are offered Allow",
-     "        case .apple(let id), .unvouched(let id): identifier = id",
-     "        case .apple(let id): identifier = id; allowable = true\n        case .unvouched(let id): identifier = id", "full"),
+     "        case .apple(let id):\n            identifier = id\n",
+     "        case .apple(let id):\n            identifier = id; allowable = true\n", "full"),
     ("swift", CONTROL_SWIFT, "allow: any name the menu sends can be allowed",
      "        guard let entry = stopped.entry(family: family) else {",
      '        guard let entry = stopped.entry(family: family) ?? StoppedProgram(family: family, name: family, '
@@ -986,6 +986,16 @@ _TABLE = [
      "        let overflow = 0", "full"),
 
     # --- resources the daemon holds for weeks ---------------------------------
+    ("swift", GATE_SWIFT, "apple network: Apple's Asian IPv6 block is left out",
+     "        [0x24, 0x03, 0x03, 0x00],   // 2403:300::/32, APNIC: Apple South Asia\n", "", "full"),
+    ("swift", GATE_SWIFT, "apple network: Apple's European IPv6 block is left out",
+     "        [0x2a, 0x01, 0xb7, 0x40],   // 2a01:b740::/32, RIPE: Apple Distribution International\n", "", "full"),
+    ("swift", STOPPED_SWIFT, "stopped list: Apple's services and general tools look the same",
+     "            generalTool = path.isEmpty ? nil : Rules.isGeneralToolPath(path)",
+     "            generalTool = nil", "full"),
+    ("swift", AUDIT_REPORT_SWIFT, "report: the same tip is given twice",
+     "        return forInformation.compactMap(\\.everyday).filter { seen.insert($0).inserted }",
+     "        return forInformation.compactMap(\\.everyday)", "full"),
     ("swift", RETRY_SWIFT, "retry filter: every retry of a refused connection is counted",
      "            guard judged[outcome.attempt] == nil else { continue }\n", "", "full"),
     ("swift", RETRY_SWIFT, "retry filter: an unnamed try hides the named retry after it",

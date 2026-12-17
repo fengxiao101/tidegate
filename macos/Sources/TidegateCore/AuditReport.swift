@@ -272,9 +272,13 @@ enum Rules {
     /// Xcode's or the Command Line Tools' Python, so the process found is
     /// there, not in /usr/bin (measured 2026-12-15, docs/09 A9).
     static func isGeneralTool(_ program: ProgramLabel) -> Bool {
-        guard program.kind == .apple else { return false }
-        let path = program.path
-        return path.hasPrefix("/usr/bin/") || path.hasPrefix("/bin/")
+        program.kind == .apple && isGeneralToolPath(program.path)
+    }
+
+    /// Where macOS keeps the tools any script can run (`curl`, `python3`,
+    /// `osascript`), as opposed to its own services. For Apple-signed code.
+    public static func isGeneralToolPath(_ path: String) -> Bool {
+        path.hasPrefix("/usr/bin/") || path.hasPrefix("/bin/")
             || path.hasPrefix("/Library/Developer/CommandLineTools/")
             || (path.hasPrefix("/Applications/Xcode") && path.contains(".app/Contents/Developer/"))
     }
@@ -609,11 +613,19 @@ extension AuditReport {
 
         lines += ["", "Blocked for you:", "• " + blockedSentence]
 
-        let good = forInformation.compactMap(\.everyday)
+        let good = goodToKnow
         if !good.isEmpty {
             lines += ["", "Good to know:"] + good.prefix(3).map { "• \($0)" }
         }
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// The everyday lines of the findings for information, each once: two
+    /// can read the same, as "curl" run by you and by a background job did
+    /// (docs/09 A13).
+    private var goodToKnow: [String] {
+        var seen = Set<String>()
+        return forInformation.compactMap(\.everyday).filter { seen.insert($0).inserted }
     }
 
     /// What Tidegate turned away from outside, in one sentence.
@@ -698,7 +710,7 @@ extension AuditReport {
             lines.append("Needs a look: " + ([item.subject].compactMap { $0 } + item.facts).joined(separator: " "))
         }
         lines.append("Blocked: " + blockedSentence)
-        lines += forInformation.compactMap(\.everyday).map { "Good to know: " + $0 }
+        lines += goodToKnow.map { "Good to know: " + $0 }
         return lines.joined(separator: "\n")
     }
 

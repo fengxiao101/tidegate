@@ -17,6 +17,22 @@ final class StoppedProgramsTests: XCTestCase {
 
     private let path: (pid_t) -> String? = { _ in "/Applications/Dropbox.app/Contents/MacOS/Dropbox Helper" }
 
+    func testApplesProgramsSayWhetherTheyAreGeneralToolsOrPartOfMacOS() {
+        let geod = Signer.apple(identifier: "com.apple.geod")
+        let curl = Signer.apple(identifier: "com.apple.curl")
+        let list = StoppedPrograms(path: nil)
+        list.note([outcome(geod, allowed: false)], wouldHave: false, now: start,
+                  pathOf: { _ in "/usr/libexec/geod" })
+        list.note([outcome(curl, allowed: false, port: 80)], wouldHave: false, now: start,
+                  pathOf: { _ in "/usr/bin/curl" })
+        XCTAssertEqual(list.entry(family: geod.family)?.generalTool, false, "one of macOS's services")
+        XCTAssertEqual(list.entry(family: curl.family)?.generalTool, true, "a tool any script can run")
+        // Its file unknown: neither claim is made.
+        let unknown = StoppedPrograms(path: nil)
+        unknown.note([outcome(geod, allowed: false)], wouldHave: false, now: start, pathOf: { _ in nil })
+        XCTAssertNil(unknown.entry(family: geod.family)?.generalTool)
+    }
+
     func testOnlyRefusalsAreListedOncePerProgram() {
         let list = StoppedPrograms(path: nil)
         list.note([outcome(helper, allowed: false), outcome(helper, allowed: false, port: 80),
