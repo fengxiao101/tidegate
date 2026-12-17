@@ -306,7 +306,10 @@ wait_for gate.open true 10 >/dev/null && pass "open while away in the watch week
 noted=no
 for _ in $(seq 1 10); do grep -q '"wouldHave" : true' "$STOPPED" && { noted=yes; break; }; sleep 1; done
 [[ "$noted" == yes ]] && pass "and it is listed as would-have-stopped" \
-    || fail "and it is listed as would-have-stopped"
+    || { fail "and it is listed as would-have-stopped"
+         # No trace line at all: the passed connection never reached judging.
+         say "   the watch's judging: $(since_start | grep 'ATTRIB watch' | tail -n 6 | cut -c 23- | tr '\n' '|')"
+         say "   Stopped recently: $(grep -E '"(name|wouldHave)"' "$STOPPED" 2>/dev/null | tr -s ' \n' ' ')"; }
 "$CTL" gate watch 0 --commit >/dev/null
 wait_for gate.open false 10 >/dev/null && pass "closed again once the watch ends, still away" \
     || fail "closed again once the watch ends, still away"

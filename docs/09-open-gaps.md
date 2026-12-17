@@ -139,6 +139,16 @@ Closed on 2026-12-14 (see the CHANGELOG):
   - **run 5's `launchctl submit` jobs were still respawning:** they live
     in the login session's domain (gui/UID), which the sweep did not read.
     It now reads system, gui and user. E3/E9 in the VM need run 7.
+- **Run 7 (2026-12-17), 1 failed, everything else passed:**
+  - **measured working:** all of the above, plus E3 and E9 (three
+    selftests proven with the daemon running and the gate on), Strict
+    with Terminal learned, and the wider sweep (it stopped 13 leftover
+    jobs; no stray downloads afterwards);
+  - **still failing: the watch week's would-have-stopped note.** The
+    report named the probe correctly (perl, background, run by launchd)
+    and held it 3 s, yet Stopped recently got no watch entry. The daemon
+    now traces its watch judging under the debug flag, and the proof
+    prints that trace and the list when the check fails. Needs run 8.
 
 
 Closed on 2026-12-14:
@@ -175,12 +185,12 @@ Closed on 2026-12-14:
 |---|---|---|---|---|
 | E1 | **Audit fixes not re-run in the VM:**<br>• the localhost fix;<br>• Uninstall from the menu;<br>• setup's new checks (honest rollback, refusing an existing install, trial-fired check, pinning) | High | needs VM | Re-run `ops/vm-app-proof.sh` with the current build (it still drives the old quick-pause file and needs updating for XPC) |
 | E2 | The CLI VM proof (`ops/vm-proof.sh`: reboots, tampering, unlocks) has never run | Medium | needs VM | Roadmap |
-| E3 | `selftest` racing the daemon's tick could give a false NOT ENFORCED. Since 2026-12-15 the test holds a lease while its block is loaded and the daemon skips its ticks until it ends (at most 2 minutes, whatever the file says). VM run 4 (2026-12-16): three runs with the gate on all failed, output not kept. Likely cause, fixed 2026-12-16: restoring reloads our anchor, which empties the gate's tables, and only the daemon's tick refills them, so "after" found nothing reachable (NOT RESTORED) and the internet stayed closed up to 30 s. The test now releases its lease, wakes the daemon, and surveys up to 4 times 2 s apart | Low | fixed in code; needs VM | VM run 5: section 11 passes, or prints the verdict |
+| E3 | `selftest` racing the daemon's tick could give a false NOT ENFORCED. Since 2026-12-15 the test holds a lease while its block is loaded and the daemon skips its ticks until it ends (at most 2 minutes, whatever the file says). VM run 4 (2026-12-16): three runs with the gate on all failed, output not kept. Likely cause, fixed 2026-12-16: restoring reloads our anchor, which empties the gate's tables, and only the daemon's tick refills them, so "after" found nothing reachable (NOT RESTORED) and the internet stayed closed up to 30 s. The test now releases its lease, wakes the daemon, and surveys up to 4 times 2 s apart | Low | fixed; VM run 7 (2026-12-17): three selftests passed with the daemon running | n/a |
 | E4 | A *replaced* anchor is now noticed (2026-12-15) as well as an emptied one: our ruleset as pf prints it (`pfctl -nv`) is compared with pf's live listing (`-sr`), and a difference is recorded in the ledger and restored by the same apply. Unmeasured: that `-sr` prints exactly what `-nv` does; if not, each distinct listing is still reported only once per run. VM run 4 (2026-12-16): no false alarm before the swap (measured), but the swap was not recorded within 45 s while our rules were back afterwards; whether the swap itself loaded was not printed. The proof now prints the swap's outcome, the anchor after it, and whether a tick ran | Low | fixed in code; needs VM | VM run 5, section 10 |
 | E5 | Root defeats the layer; the boot window before the first tick; the Login Items switch | n/a | accepted | Documented in `macos/README.md` |
 | E6 | Small parsing differences between the box and the Mac (duplicate keys, BOM, whitespace) | Low | accepted | Recorded in the roadmap |
 | E8 | **The daemon ran out of file descriptors.** Each tool it ran (`pfctl`, `ipconfig`, `ifconfig`) leaked its two output pipes, because Foundation closes a Pipe only when it frees it and the daemon's loop has no autorelease pool. About two hours in it hit "Too many open files", could not write its rules or status, and reported a problem until restarted (VM, 2026-12-15 overnight). Fixed 2026-12-16: `Subprocess` closes its pipe ends, measured at 0 leaked over 60 runs of every per-tick tool; `SubprocessTests` holds it | High | fixed in code; needs VM | Leave the VM install running overnight with the gate on and check `phase` and `lsof -p` for the daemon the next morning |
-| E9 | **A block did not end connections the gate had let through.** The gate passes with `keep state`, and pf lets packets of a tracked connection skip the rules, so a pause, a scheduled block or fail-closed loaded over the gate stopped only new connections (VM run 5, 2026-12-16: selftest's held connection kept carrying data, three times). Fixed 2026-12-16: a block starting ends every connection pf tracks (`pfctl -F states`; macOS's pfctl cannot pick them by rule), once per block, not per tick; a failure is reported as not enforcing. The gate closing still cuts nothing, by design. Side effect: starting a block also ends open local-network and VM connections once, which reconnect | High | fixed in code; needs VM | VM run 7: section 11 passes (run 6 confirmed the pause still keeps localhost and the gateway) |
+| E9 | **A block did not end connections the gate had let through.** The gate passes with `keep state`, and pf lets packets of a tracked connection skip the rules, so a pause, a scheduled block or fail-closed loaded over the gate stopped only new connections (VM run 5, 2026-12-16: selftest's held connection kept carrying data, three times). Fixed 2026-12-16: a block starting ends every connection pf tracks (`pfctl -F states`; macOS's pfctl cannot pick them by rule), once per block, not per tick; a failure is reported as not enforcing. The gate closing still cuts nothing, by design. Side effect: starting a block also ends open local-network and VM connections once, which reconnect | High | fixed; VM run 7 (2026-12-17): three selftests passed with the gate on, and run 6 showed the pause still keeps localhost and the gateway | n/a |
 
 ## Router box
 

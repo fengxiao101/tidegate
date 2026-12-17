@@ -246,6 +246,14 @@ final class GateLog: @unchecked Sendable {
         }
     }
 
+    /// The watch week's judging, under the same debug flag. VM runs 4 to 7
+    /// never saw a would-have-stopped note, with no trace of why.
+    func traceWatch(_ attempts: Int, _ outcomes: [AwayOpener.Outcome], awaySince: Date?) {
+        guard FileManager.default.fileExists(atPath: InstallPaths.debugAttribution) else { return }
+        log("ATTRIB watch \(attempts) passed connections, \(outcomes.count) judged")
+        for outcome in outcomes { log("ATTRIB watch " + Self.attribution(outcome, awaySince: awaySince)) }
+    }
+
     /// Who the gate judged an attempt as, for comparing with the report's
     /// label of the same connection (docs/09 A10).
     static func attribution(_ outcome: AwayOpener.Outcome, awaySince: Date?) -> String {
@@ -477,7 +485,11 @@ func runDaemon(_ options: Options) throws -> Int32 {
             }
         } else if judgingWatch && away.scanSlotFree() {
             let batch = watched.drain()
-            if !batch.isEmpty { stopped.note(judge(batch, state, watching: true), wouldHave: true) }
+            if !batch.isEmpty {
+                let outcomes = judge(batch, state, watching: true)
+                gateLog.traceWatch(batch.count, outcomes, awaySince: state.awaySince)
+                stopped.note(outcomes, wouldHave: true)
+            }
         } else if !state.enabled || state.open {
             _ = attempts.drain()   // open or off: nothing was blocked for long
         }   // else: no scan slot yet; the attempts wait for the next one (0.2 s)
