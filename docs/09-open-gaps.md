@@ -171,6 +171,13 @@ Closed on 2026-12-14 (see the CHANGELOG):
   connections and failed at 5; the report agreed on 5 servers, because
   example.com has two IPv4 and two IPv6 addresses and curl tries each. The
   limit is now 6 (counting retries gave about three times as many).
+- **Overnight soak (2026-12-17 to 18):** Tidegate on, gate working and
+  the demo's hidden helper refused every 15 s, for about 8¾ hours. The
+  log is continuous with no "Too many open files" (E8). The VM's screen
+  froze when the host Mac slept, while the guest kept running: the
+  daemon logged gate openings until it was force-stopped. A VM display
+  quirk, not Tidegate; a VM left running across host sleep may need a
+  restart before the next run.
 
 
 Closed on 2026-12-14:
@@ -211,7 +218,7 @@ Closed on 2026-12-14:
 | E4 | A *replaced* anchor is now noticed (2026-12-15) as well as an emptied one: our ruleset as pf prints it (`pfctl -nv`) is compared with pf's live listing (`-sr`), and a difference is recorded in the ledger and restored by the same apply. Unmeasured: that `-sr` prints exactly what `-nv` does; if not, each distinct listing is still reported only once per run. VM run 4 (2026-12-16): no false alarm before the swap (measured), but the swap was not recorded within 45 s while our rules were back afterwards; whether the swap itself loaded was not printed. The proof now prints the swap's outcome, the anchor after it, and whether a tick ran | Low | fixed in code; needs VM | VM run 5, section 10 |
 | E5 | Root defeats the layer; the boot window before the first tick; the Login Items switch | n/a | accepted | Documented in `macos/README.md` |
 | E6 | Small parsing differences between the box and the Mac (duplicate keys, BOM, whitespace) | Low | accepted | Recorded in the roadmap |
-| E8 | **The daemon ran out of file descriptors.** Each tool it ran (`pfctl`, `ipconfig`, `ifconfig`) leaked its two output pipes, because Foundation closes a Pipe only when it frees it and the daemon's loop has no autorelease pool. About two hours in it hit "Too many open files", could not write its rules or status, and reported a problem until restarted (VM, 2026-12-15 overnight). Fixed 2026-12-16: `Subprocess` closes its pipe ends, measured at 0 leaked over 60 runs of every per-tick tool; `SubprocessTests` holds it | High | fixed in code; needs VM | Leave the VM install running overnight with the gate on and check `phase` and `lsof -p` for the daemon the next morning |
+| E8 | **The daemon ran out of file descriptors.** Each tool it ran (`pfctl`, `ipconfig`, `ifconfig`) leaked its two output pipes, because Foundation closes a Pipe only when it frees it and the daemon's loop has no autorelease pool. About two hours in it hit "Too many open files", could not write its rules or status, and reported a problem until restarted (VM, 2026-12-15 overnight). Fixed 2026-12-16: `Subprocess` closes its pipe ends, measured at 0 leaked over 60 runs of every per-tick tool; `SubprocessTests` holds it | High | fixed; VM overnight 2026-12-17 | Left on with the gate for about 8¾ h: the log runs without a gap and holds no "Too many open files" (before the fix: about 2 h). `lsof` was not taken before the restart; take it in the next long run |
 | E9 | **A block did not end connections the gate had let through.** The gate passes with `keep state`, and pf lets packets of a tracked connection skip the rules, so a pause, a scheduled block or fail-closed loaded over the gate stopped only new connections (VM run 5, 2026-12-16: selftest's held connection kept carrying data, three times). Fixed 2026-12-16: a block starting ends every connection pf tracks (`pfctl -F states`; macOS's pfctl cannot pick them by rule), once per block, not per tick; a failure is reported as not enforcing. The gate closing still cuts nothing, by design. Side effect: starting a block also ends open local-network and VM connections once, which reconnect | High | fixed; VM run 7 (2026-12-17): three selftests passed with the gate on, and run 6 showed the pause still keeps localhost and the gateway | n/a |
 
 ## Router box
