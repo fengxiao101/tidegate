@@ -95,6 +95,7 @@ SELFTEST_SWIFT = ROOT / "macos/Sources/TidegateCore/SelfTest.swift"
 DAEMON_TICK_SWIFT = ROOT / "macos/Sources/TidegateCore/DaemonTick.swift"
 STOPPED_SWIFT = ROOT / "macos/Sources/TidegateCore/StoppedPrograms.swift"
 SUBPROCESS_SWIFT = ROOT / "macos/Sources/TidegateCore/Subprocess.swift"
+RETRY_SWIFT = ROOT / "macos/Sources/TidegateCore/RetryFilter.swift"
 
 # (language, file, description, find, replace)
 class Mutation(NamedTuple):
@@ -985,6 +986,10 @@ _TABLE = [
      "        let overflow = 0", "full"),
 
     # --- resources the daemon holds for weeks ---------------------------------
+    ("swift", RETRY_SWIFT, "retry filter: every retry of a refused connection is counted",
+     "            guard judged[outcome.attempt] == nil else { continue }\n", "", "full"),
+    ("swift", RETRY_SWIFT, "retry filter: an unnamed try hides the named retry after it",
+     "            guard outcome.verdict != nil else { first.append(outcome); continue }\n", "", "full"),
     ("swift", SUBPROCESS_SWIFT, "subprocess: our pipe ends are left for Foundation to close",
      "        try? out.fileHandleForReading.close()\n        try? err.fileHandleForReading.close()\n",
      "", "full"),

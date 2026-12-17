@@ -1281,3 +1281,16 @@ platform facts it turned up.
 - **perl frees an unkept socket at once:**
   `IO::Socket::INET->new(...) or exit 1; sleep 3` connects and closes
   before the sleep; `my $s = ...` holds it (checked with `lsof`).
+
+## 29. A menu bar window keeps its views (2026-12-17)
+
+- **`onAppear` inside `MenuBarExtra` with `.menuBarExtraStyle(.window)`
+  ran only the first time the menu opened** (macOS 27.2 guest, measured
+  while recording the demo): "Stopped recently" kept its first answer
+  through later openings, and updated only when turning Tidegate off and
+  on rebuilt the view. Opening the menu makes its window key, so the app
+  now also reloads on `NSWindow.didBecomeKeyNotification`; that this
+  fires on every opening still needs the VM.
+- **Background clicks open a menu bar menu in a VirtualBuddy guest**, but
+  it takes about 2 s to draw: capture after waiting, not straight away.
+

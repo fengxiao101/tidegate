@@ -727,6 +727,13 @@ private struct StoppedList: View {
             }
         }
         .onAppear(perform: model.loadStopped)
+        // GOTCHA: a menu bar window keeps its views between openings, so
+        // onAppear runs only the first time: the list stayed "Nothing yet"
+        // while the gate stopped a program 106 times (VM, 2026-12-17).
+        // Opening the menu makes its window key, so reload then too.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            model.loadStopped()
+        }
     }
 }
 

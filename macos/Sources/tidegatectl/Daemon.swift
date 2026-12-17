@@ -454,6 +454,7 @@ func runDaemon(_ options: Options) throws -> Int32 {
             }
         }
     }
+    let retries = RetryFilter()
     let gateTimer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "tidegate.gate"))
     gateTimer.schedule(deadline: .now(), repeating: .milliseconds(Int(GateController.pollSeconds * 1000)))
     /// Judge a batch as the gate would now. Closed while present means
@@ -479,7 +480,8 @@ func runDaemon(_ options: Options) throws -> Int32 {
         if state.enabled && !state.open && away.scanSlotFree() {
             let batch = attempts.drain()
             if !batch.isEmpty {
-                let outcomes = judge(batch, state, watching: false)
+                // Each refused connection counted once, not once per retry.
+                let outcomes = retries.firstTries(judge(batch, state, watching: false))
                 gateLog.record(outcomes, present: state.presence == .present, awaySince: state.awaySince)
                 stopped.note(outcomes, wouldHave: false)
             }
