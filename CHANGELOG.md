@@ -6,6 +6,16 @@ will be listed here.
 
 ## Unreleased
 
+### Found while recording the demo (2026-12-17)
+
+- **"Stopped recently" now updates each time the menu opens.** It loaded
+  only once, so it could say "Nothing yet" while Tidegate was busy stopping
+  a program.
+- **The menu and the daily report now count the same way.** The menu
+  counted each automatic retry of a blocked connection as another attempt.
+- **A one-minute demo video and GIF** of the real menu bar app, with the
+  tools to remake them (`macos/ops/demo/`).
+
 ### Fixed after the fourth VM run (2026-12-16)
 
 - **The service no longer runs out of file descriptors.** Every system tool

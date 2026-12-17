@@ -58,20 +58,16 @@ let scenes: [Scene] = [
           seconds: 6),
     Scene(image: nil, layout: .title,
           heading: "You step away from your Mac",
-          words: "Five minutes later…",
-          seconds: 3),
-    Scene(image: "05-away-screen.jpg", layout: .full(crop: nil),
-          heading: "Tidegate closes the door",
-          words: "While you are away, programs you never opened get nothing. Apps you use still sync.",
-          seconds: 6),
+          words: "Tidegate notices. Programs you never opened now get nothing. Apps you use keep syncing.",
+          seconds: 5),
     Scene(image: "06-menu-stopped.jpg", layout: .side,
           heading: "You come back. It shows what it stopped.",
-          words: "The hidden program kept trying. It never got through, and Tidegate names it.",
+          words: "While you were away, the hidden program kept trying. Tidegate stopped it every time, and names it.",
           seconds: 7),
-    Scene(image: "07-report.jpg", layout: .full(crop: nil),
+    Scene(image: "07-report.jpg", layout: .full(crop: CGRect(x: 0, y: 0, width: 1, height: 0.545)),
           heading: "A daily report in plain words",
-          words: "What tried to go out, what was stopped, and how long the internet was closed.",
-          seconds: 6),
+          words: "What went online, what was stopped, and what is worth a look.",
+          seconds: 7),
     Scene(image: "08-menu-off-again.jpg", layout: .side,
           heading: "Turn it off any time",
           words: "Back to completely normal internet, with one click.",
@@ -83,7 +79,7 @@ let scenes: [Scene] = [
 ]
 
 /// The GIF: just the core moment, looping. Indexes into `scenes`.
-let gifScenes = [4, 6, 7]
+let gifScenes = [4, 5, 6]
 
 // MARK: - Drawing
 

@@ -25,6 +25,24 @@ no prompts.
 **Built for Macs first.** The idea applies to any computer; versions for
 other systems will follow.
 
+## See it work
+
+<img src="docs/media/tidegate-demo.gif" alt="A hidden program moves onto a Mac and keeps trying to reach its server. While the owner is away, Tidegate closes the internet to it, and its menu then lists the program as stopped">
+
+**[Watch the one-minute video](docs/media/tidegate-demo.mp4)** (no sound
+needed). What happens in it:
+
+1. Tidegate is turned on from its menu, and the Mac works as normal.
+2. A hidden program moves in and tries to reach its server every 15
+   seconds, the way malware checks in.
+3. Its owner walks away. Tidegate closes the internet to programs nobody
+   opened, so the hidden program gets nothing.
+4. Back at the Mac, the menu shows what was stopped.
+
+Everything on screen is the real app on a real copy of macOS, in a test
+virtual machine. The hidden program is a harmless stand-in written for the
+demo: all it does is knock on a website.
+
 <table>
 <tr>
 <td width="33%"><img src="docs/images/menu-protected.png" alt="The Tidegate menu while you are away: on, closed to unknown programs, with two programs listed under Stopped recently and the options below"></td>
@@ -304,6 +322,11 @@ find during review.
 
 ## What is verified
 
+**In short:** on a real copy of macOS, all 50 of Tidegate's checks pass,
+and every automated test has been shown to catch a deliberate mistake. What
+has not been tried yet is listed openly in
+[the open gaps](docs/09-open-gaps.md).
+
 Verification is separated by what it actually demonstrates. A unit test can
 prove schedule arithmetic; it cannot prove packets stop on a real network.
 
@@ -313,7 +336,7 @@ prove schedule arithmetic; it cannot prove packets stop on a real network.
 | Malformed policies | Both parsers agree on 583 generated malformed inputs without crashing | Generated cases are not a proof against every possible input |
 | Router packet path | A two-container test first proves a client has internet, then proves `block_all` stops raw-IP and DNS traffic while the local status page stays reachable; unlock and schedule expiry restore access | Containers do not prove real Wi-Fi, rotating device addresses, or router hardware |
 | Router installation | OpenWrt and Debian containers, each using its real service manager, install, enforce, survive a damaged policy and reboot, gate changes during a block, and uninstall cleanly when forced | No physical router or firmware-upgrade trial yet |
-| Mac rules | Swift tests pass and macOS `pfctl` accepts the generated rules | The service has not been installed as root in a disposable Mac VM |
+| The Mac app | Installed through the app's own setup on macOS 27 in a test VM, 50 of 50 checks pass (2026-12-17): pausing blocks the internet but keeps the local network; the gate stays open for what you use and closes to unknown programs while you are away; a background program is refused and named; a block also cuts connections already open; replaced rules are noticed and restored | Not yet on a physical Mac with Wi-Fi, or left running for days |
 
 The exact commands, environment, observed output, and boundaries of each claim
 are recorded in [Verification](docs/verification.md). Current project status
