@@ -35,6 +35,8 @@ def problems() -> list[str]:
             if target.startswith(SKIP):
                 continue
             path_part, _, anchor = target.partition("#")
+            # A query is GitHub's, not the file's: "?raw=true" downloads it.
+            path_part = path_part.partition("?")[0]
             where = (doc.parent / path_part).resolve() if path_part else doc
             name = doc.relative_to(ROOT)
             if not where.exists():

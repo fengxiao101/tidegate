@@ -29,8 +29,8 @@ other systems will follow.
 
 <img src="docs/media/tidegate-demo.gif" alt="A hidden program moves onto a Mac and keeps trying to reach its server. While the owner is away, Tidegate closes the internet to it, and its menu then lists the program as stopped">
 
-**[Watch the one-minute video](docs/media/tidegate-demo.mp4)** (no sound
-needed). What happens in it:
+**[Download the one-minute video](docs/media/tidegate-demo.mp4?raw=true)**
+(MP4, 7 MB, no sound needed). What happens in it:
 
 1. Tidegate is turned on from its menu, and the Mac works as normal.
 2. A hidden program moves in and tries to reach its server every 15
