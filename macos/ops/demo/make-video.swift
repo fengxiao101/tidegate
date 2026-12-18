@@ -45,7 +45,7 @@ let scenes: [Scene] = [
           seconds: 5),
     Scene(image: "03-menu-protecting.jpg", layout: .side,
           heading: "Turn it on",
-          words: "One click. Websites, calls and messages work just as before.",
+          words: "One click. Websites and calls work as before. The first week it only watches and learns.",
           seconds: 5),
     // Cropped: the left holds the desktop's weather widget (it names a
     // city) and the bottom the Dock.
@@ -65,9 +65,11 @@ let scenes: [Scene] = [
           seconds: 5),
     Scene(image: "06-menu-stopped.jpg", layout: .side,
           heading: "You come back. It shows what it stopped.",
-          words: "While you were away, the hidden program kept trying. Tidegate stopped it every time, and names it.",
+          words: "While you were away, the hidden program kept trying. Tidegate stopped it, and names it: unknown maker, blocked.",
           seconds: 7),
-    Scene(image: "07-report.jpg", layout: .full(crop: CGRect(x: 0, y: 0, width: 1, height: 0.488)),
+    // Cropped below "Please check": the chart under it is too small to read
+    // at video size.
+    Scene(image: "07-report.jpg", layout: .full(crop: CGRect(x: 0, y: 0, width: 1, height: 0.545)),
           heading: "A daily report in plain words",
           words: "What tried to go online, what was stopped, and what is worth a look.",
           seconds: 7),
