@@ -51,11 +51,9 @@ will be listed here.
   service trusts only the exact app it was set up with. After an update,
   opening the menu showed only "Couldn't communicate with a helper
   application" and no way forward.
-- **The menu should shrink back when rows go.** Removing stopped programs,
-  or switching off, left it at its old height, the content floating in an
-  empty band. Pinning its height to its content did not fix it (checked in
-  the VM); the menu now sets its window's height itself. Not yet confirmed
-  in the VM.
+- **Not fixed: the menu does not shrink back** when rows go or Tidegate is
+  switched off. Two attempts did not help in the VM; what is known is in
+  docs/09, M13.
 - **"Would have stopped" only when nothing in the list was really
   stopped.** The list outlives a reinstall, so real blocks from before can
   sit in it during the first week.

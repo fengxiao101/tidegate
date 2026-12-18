@@ -6,8 +6,8 @@
 //
 // WATCH OUT: this is a menu bar *window* (MenuBarExtra .window style). It
 // keeps its views and its size between openings: anything that must be
-// fresh reloads on didBecomeKey, not onAppear (StoppedSection), and its
-// height is set from the content by hand (FitWindowToContent).
+// fresh reloads on didBecomeKey, not onAppear (StoppedSection). It also
+// keeps its height when the content shrinks: docs/09, M13.
 
 import AppKit
 import SwiftUI
@@ -15,7 +15,6 @@ import TidegateCore
 
 struct TidegateMenu: View {
     @EnvironmentObject private var model: MenuBarModel
-    @State private var contentHeight: CGFloat = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -27,11 +26,6 @@ struct TidegateMenu: View {
         }
         .padding(14)
         .frame(width: 320)
-        // Its natural height, measured, so the window can be cut to it.
-        .fixedSize(horizontal: false, vertical: true)
-        .background(GeometryReader { Color.clear.preference(key: ContentHeight.self, value: $0.size.height) })
-        .onPreferenceChange(ContentHeight.self) { contentHeight = $0 }
-        .background(FitWindowToContent(height: contentHeight))
     }
 
     @ViewBuilder
@@ -592,37 +586,5 @@ extension MenuState {
     var isProtected: Bool {
         if case .protected = self { return true }
         return false
-    }
-}
-
-// MARK: - Window height
-
-private struct ContentHeight: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
-}
-
-/// GOTCHA: a MenuBarExtra window grows with its content but never shrinks:
-/// after rows went, or on switching off, it kept its old height with the
-/// menu floating in an empty band (VM, 2026-12-18). Pinning the content's
-/// height alone did not help, so this sets the window's height itself,
-/// keeping its top edge under the menu bar.
-private struct FitWindowToContent: NSViewRepresentable {
-    let height: CGFloat
-
-    func makeNSView(context: Context) -> NSView { NSView() }
-
-    func updateNSView(_ view: NSView, context: Context) {
-        let height = height
-        // After this layout pass: the window may not be attached yet.
-        DispatchQueue.main.async {
-            guard height > 0, let window = view.window else { return }
-            let content = window.contentRect(forFrameRect: window.frame)
-            guard abs(content.height - height) > 0.5 else { return }
-            // A minimum left from a taller moment would refuse the shrink.
-            window.contentMinSize = NSSize(width: content.width, height: height)
-            let fitted = NSRect(x: content.minX, y: content.maxY - height, width: content.width, height: height)
-            window.setFrame(window.frameRect(forContentRect: fitted), display: true)
-        }
     }
 }
