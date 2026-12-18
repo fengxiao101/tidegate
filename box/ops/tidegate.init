@@ -65,7 +65,7 @@ start_service() {
     lan=$(lan_address)
 
     procd_open_instance
-    # -P: never import from the working directory (install.sh explains).
+    # -P: never import from the working directory (ops/lib.sh explains).
     # ${lan:+...} adds --host only when there is an address to give.
     # $(unknown_device_flags) unquoted on purpose: it is zero or three words.
     procd_set_param command "$PROG" -P -m tidegate --policy "$POLICY" \

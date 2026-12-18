@@ -14,20 +14,11 @@
 # uninstall, on Debian until someone notices, on OpenWrt until a reboot.
 set -eu
 
-# Python 3.11+: never import from the current directory. Without this, a root
-# run from someone else's directory imports any tidegate/ or argparse.py
-# planted there — the keyholder's sudo, running the owner's code.
-export PYTHONSAFEPATH=1
+. "$(dirname "$0")/lib.sh"               # say, run, the platform, PREFIX
 
-PREFIX=/opt/tidegate
-COMMIT=0
-FORCE=0
-
-die() { echo "error: $*" >&2; exit 2; }
-say() { echo "$*"; }
-run() {
-    if [ "$COMMIT" -eq 1 ]; then "$@"; else echo "  would run: $*"; fi
-}
+# The installed code answers here, not the checkout's: it is what is being
+# removed, and what wrote the ledger.
+installed_code() { PYTHONPATH=$PREFIX python3 -m tidegate "$@"; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -37,12 +28,9 @@ while [ $# -gt 0 ]; do
         *) die "unknown option: $1" ;;
     esac
 done
-[ "$COMMIT" -eq 0 ] || [ "$(id -u)" -eq 0 ] || die "--commit needs root"
+require_root_for_commit
 [ "$COMMIT" -eq 1 ] || say "DRY RUN - add --commit to apply."
-
-if [ -f /etc/openwrt_release ]; then PLATFORM=openwrt
-elif [ -d /run/systemd/system ]; then PLATFORM=systemd
-else PLATFORM=none; fi
+detect_platform
 
 # --- the gate ------------------------------------------------------------------
 #
@@ -55,13 +43,8 @@ if [ "$(id -u)" -ne 0 ]; then
     say "note: without root this dry run cannot see whether a block is in force."
     say "      A real run refuses to lift a live block without --force."
 else
-    if nft list table inet tidegate 2>/dev/null | grep -q ' drop'; then BLOCKING=1; fi
-    if [ -d "$PREFIX/tidegate" ]; then
-        # 0 yes, 1 no; anything else (it could not tell) counts as a block.
-        SAYS=0
-        PYTHONPATH=$PREFIX python3 -m tidegate blocking >/dev/null 2>&1 || SAYS=$?
-        [ "$SAYS" -eq 1 ] || BLOCKING=1
-    fi
+    if table_drops; then BLOCKING=1; fi
+    if [ -d "$PREFIX/tidegate" ] && says_blocking installed_code; then BLOCKING=1; fi
 fi
 if [ "$BLOCKING" -eq 1 ]; then
     if [ "$FORCE" -eq 0 ]; then
@@ -74,7 +57,7 @@ if [ "$BLOCKING" -eq 1 ]; then
     say "FORCED while a block is in force - recording it in the ledger."
     if [ "$COMMIT" -eq 1 ] && [ -d "$PREFIX/tidegate" ]; then
         # The package's own writer, so the ledger has exactly one.
-        PYTHONPATH=$PREFIX python3 -m tidegate record-forced uninstall --commit >/dev/null \
+        installed_code record-forced uninstall --commit >/dev/null \
             || echo "  warning: could not write the ledger" >&2
     fi
 fi
@@ -85,13 +68,14 @@ say "1. stopping and disabling the service (before the table, or it comes back)"
 case "$PLATFORM" in
     openwrt)
         if [ -x /etc/init.d/tidegate ]; then
-            run /etc/init.d/tidegate stop
-            run /etc/init.d/tidegate disable
+            run $(service_command stop)
+            run $(service_command disable)
             run rm -f /etc/init.d/tidegate /etc/hotplug.d/ntp/30-tidegate
         fi ;;
     systemd)
         if [ -f /etc/systemd/system/tidegate.service ]; then
-            run systemctl disable --now tidegate
+            run $(service_command stop)
+            run $(service_command disable)
             run rm -f /etc/systemd/system/tidegate.service
             run systemctl daemon-reload
         fi ;;
@@ -101,8 +85,9 @@ esac
 # --- 2. the rules ------------------------------------------------------------------------
 
 say "2. removing the nftables table"
-if nft list table inet tidegate >/dev/null 2>&1; then
-    run nft delete table inet tidegate
+# $TABLE unquoted: it is two words, family and name.
+if nft list table $TABLE >/dev/null 2>&1; then
+    run nft delete table $TABLE
 else
     say "  not loaded"
 fi
@@ -110,17 +95,15 @@ fi
 # --- 3. soft mode's blocklist ---------------------------------------------------------
 
 say "3. removing the DNS blocklist, wherever it was written"
-# Its name is fixed; where it lands is not: /etc/dnsmasq.d on Debian, the
-# dnsmasq instance's conf-dir in /tmp on OpenWrt (docs/01 §8).
 FOUND=0
-for list in /etc/dnsmasq.d/tidegate-blocklist.conf /tmp/dnsmasq*.d/tidegate-blocklist.conf; do
+for list in $BLOCKLISTS; do
     [ -f "$list" ] || continue
     FOUND=1
     run rm -f "$list"
 done
 if [ "$FOUND" -eq 1 ]; then
-    if [ -x /etc/init.d/dnsmasq ]; then run /etc/init.d/dnsmasq restart
-    elif [ "$PLATFORM" = systemd ]; then run systemctl restart dnsmasq
+    if [ "$PLATFORM" = none ]; then say "  restart dnsmasq yourself, or it keeps the old list"
+    else run $(restart_dnsmasq_command)
     fi
 else
     say "  none found"
@@ -130,7 +113,7 @@ fi
 
 say "4. removing $PREFIX and the tidegate command"
 run rm -rf "$PREFIX"
-run rm -f /usr/bin/tidegate /usr/local/bin/tidegate
+[ -z "$COMMAND" ] || run rm -f "$COMMAND"
 
 say ""
 say "Left in place on purpose:"

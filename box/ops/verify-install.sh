@@ -20,6 +20,7 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="$(cd "$HERE/.." && pwd)"
+. "$HERE/host-lib.sh"                   # ensure_image, within
 if [ $# -gt 0 ]; then PLATFORMS=("$@"); else PLATFORMS=(openwrt systemd); fi
 NAME=gk-verify-install
 
@@ -41,17 +42,11 @@ in_box() {
 }
 trap 'docker rm -f "$NAME" >/dev/null 2>&1' EXIT
 
-# Polls rather than sleeping a fixed time: an init on a busy CI runner can
-# take several times as long as on a laptop. A fixed 14 s after the reboot
-# failed there while the service was only slow, not broken.
-within() {  # within SECONDS command [args...]
-    local deadline=$((SECONDS + $1)); shift
-    until "$@" >/dev/null 2>&1; do
-        [ "$SECONDS" -ge "$deadline" ] && return 1
-        sleep 1
-    done
-}
-BLOCKING='nft list table inet tidegate | grep -q " drop"'
+# Asked of the installer's own lib.sh, in the box, so this proof checks
+# "running" and "blocking" exactly the way install.sh does.
+LIB='. /root/tidegate/ops/lib.sh && detect_platform'
+RUNNING="$LIB && service_running"
+BLOCKING="$LIB && table_drops"
 
 # Both, in either order: docker exec forwards stdout and stderr separately, so
 # the refusal (stderr) can arrive after "exit=1" (stdout). An ordered pattern
@@ -72,7 +67,6 @@ for platform in "${PLATFORMS[@]}"; do
             IMAGE=tidegate-openwrt:local; FILE=openwrt-test.Dockerfile
             RUN=(--privileged "$IMAGE" /sbin/init)
             BOOTED='ubus call service list >/dev/null'
-            RUNNING='ubus call service list "{\"name\":\"tidegate\"}" | grep -q "\"running\": true"'
             LOGS='logread' ;;
         systemd)
             IMAGE=tidegate-systemd:local; FILE=systemd-test.Dockerfile
@@ -81,15 +75,12 @@ for platform in "${PLATFORMS[@]}"; do
             # "starting" until boot finishes; "degraded" only means some
             # unrelated unit failed in the container.
             BOOTED='systemctl is-system-running | grep -qE "running|degraded"'
-            RUNNING='systemctl is-active --quiet tidegate'
             LOGS='journalctl -u tidegate --no-pager' ;;
         *) echo "unknown platform: $platform (openwrt or systemd)" >&2; exit 2 ;;
     esac
 
     say "$platform: booting its real init"
-    docker image inspect "$IMAGE" >/dev/null 2>&1 \
-        || docker build -q -f "$HERE/$FILE" -t "$IMAGE" "$SRC" >/dev/null \
-        || die "could not build $IMAGE"
+    ensure_image "$IMAGE" "$FILE" || die "could not build $IMAGE"
     docker rm -f "$NAME" >/dev/null 2>&1
     docker run -d --name "$NAME" "${RUN[@]}" >/dev/null 2>&1 || die "could not start $IMAGE"
     within 90 in_box "$BOOTED" || die "$platform's init did not finish booting"

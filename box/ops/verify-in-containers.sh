@@ -36,6 +36,7 @@ CLIENT_MAC=02:42:ac:1e:00:0a
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
+. "$HERE/host-lib.sh"                   # ensure_image, within
 
 cleanup() {
     docker rm -f "$BOX" "$CLIENT" >/dev/null 2>&1
@@ -45,23 +46,11 @@ trap cleanup EXIT
 
 say() { printf '\n== %s\n' "$1"; }
 die() { printf '\nFAILED: %s\n' "$1" >&2; exit 1; }
-# Polls rather than sleeping a fixed time: a busy CI runner can take several
-# times as long as a laptop, and a fixed sleep there fails a working box.
-within() {  # within SECONDS command [args...]
-    local deadline=$((SECONDS + $1)); shift
-    until "$@" >/dev/null 2>&1; do
-        [ "$SECONDS" -ge "$deadline" ] && return 1
-        sleep 1
-    done
-}
-client_blocked() { ! docker exec "$CLIENT" curl -s -o /dev/null -m 3 http://1.1.1.1/; }
+# A raw IP, so DNS cannot be why it fails. TIMEOUT in seconds, default 10.
+client_online() { docker exec "$CLIENT" curl -s -o /dev/null -m "${1:-10}" http://1.1.1.1/; }
+client_blocked() { ! client_online 3; }
 
-command -v docker >/dev/null || die "no docker. See the header of this script."
-docker image inspect "$IMAGE" >/dev/null 2>&1 || {
-    say "building $IMAGE (once)"
-    docker build -q -f "$HERE/nft-check.Dockerfile" -t "$IMAGE" "$HERE/.." >/dev/null \
-        || die "could not build $IMAGE"
-}
+ensure_image "$IMAGE" nft-check.Dockerfile || die "could not build $IMAGE"
 
 cleanup
 say "standing up a box and a client"
@@ -92,7 +81,7 @@ docker exec "$CLIENT" sh -c "
     ip route add default via $BOX_IP" >/dev/null || die "could not route the client"
 
 say "CONTROL: the client must reach the internet BEFORE any block"
-if ! docker exec "$CLIENT" curl -s -o /dev/null -m 10 http://1.1.1.1/; then
+if ! client_online; then
     die "the client cannot reach the internet even with nothing blocking it.
        Every result after this would be meaningless. Check that the Linux VM
        has working outbound networking (colima status)."
@@ -139,7 +128,7 @@ say "and the commitment layer must be able to lift it"
 docker exec "$BOX" sh -c "$TIDEGATE unlock request --commit" >/dev/null || die "unlock request failed"
 docker exec "$BOX" sh -c "$TIDEGATE unlock confirm --commit" >/dev/null || die "unlock confirm failed"
 docker exec "$BOX" sh -c "$TIDEGATE apply --commit" || die "apply after unlock failed"
-if ! docker exec "$CLIENT" curl -s -o /dev/null -m 10 http://1.1.1.1/; then
+if ! client_online; then
     die "the block did not lift after a confirmed unlock. The owner would be
        stuck until the grant expired, which is a trap rather than a tool."
 fi
@@ -186,7 +175,7 @@ echo "  blocked inside the window ($window_start-$window_end UTC)"
 
 wait_for=$(( end_epoch - $(date -u +%s) + 8 ))
 [ "$wait_for" -gt 0 ] && sleep "$wait_for"
-docker exec "$CLIENT" curl -s -o /dev/null -m 10 http://1.1.1.1/ \
+client_online \
     || die "the window ended at $window_end and the client is STILL blocked.
        That is a trap, not a tool: nobody pressed anything and the block
        should have lifted on its own. Check /tmp/boundary.log in the box."

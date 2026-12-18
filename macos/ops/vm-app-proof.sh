@@ -108,6 +108,7 @@ launchd_fetch() {
     grep -q ok "$out" 2>/dev/null && echo ok
     head -c 200 "$out" > /var/tmp/tidegate-last-job.out 2>/dev/null
 }
+launchd_connects() { [[ "$(launchd_fetch "$@")" == ok ]]; }
 # GOTCHA: under sudo from Terminal, `launchctl submit` and `list` work in
 # your login session's domain (gui/UID), not system: run 6's sweep of
 # `list` and `print system` found none of run 5's jobs. Look in all three.
@@ -207,13 +208,13 @@ expect "localhost server still reachable (the no-state fix)" localhost_up
 expect "local network gateway still answers" lan_up
 expect "the Mac kept its address" has_address
 "$CTL" pause off --commit >/dev/null
-wait_for phase available >/dev/null && pass "resume confirmed" || fail "resume confirmed"
+expect "resume confirmed" wait_for phase available
 expect "public internet reachable again" public_ip
 
 say "== 2. timed pause, $TIMED_SECONDS s"
 "$CTL" pause on 1 --commit >/dev/null
 ends=$(( $(date +%s) + TIMED_SECONDS ))
-wait_for phase quick_pause >/dev/null && pass "timed pause confirmed" || fail "timed pause confirmed"
+expect "timed pause confirmed" wait_for phase quick_pause
 if wait_for phase available $((TIMED_SECONDS + 15)) >/dev/null; then
     late=$(( $(date +%s) - ends ))
     (( late <= 2 )) && pass "ended ${late}s after its deadline" || fail "ended ${late}s after its deadline"
@@ -223,14 +224,14 @@ fi
 
 say "== 3. the gate, while you are here"
 "$CTL" gate on --commit >/dev/null
-wait_for phase gate 15 >/dev/null && pass "gate rules loaded" || fail "gate rules loaded"
-wait_for gate.open true 5 >/dev/null && pass "open while present" || fail "open while present"
+expect "gate rules loaded" wait_for phase gate 15
+expect "open while present" wait_for gate.open true 5
 expect "public internet reachable while present (no first-click delay)" public_ip
 expect "localhost reachable with the gate on" localhost_up
 
 say "== 4. level 3: away"
 "$CTL" gate away 5 --commit >/dev/null
-wait_for gate.open false 10 >/dev/null && pass "closed once away" || fail "closed once away"
+expect "closed once away" wait_for gate.open false 10
 expect "localhost still reachable while away" localhost_up
 start=$SECONDS
 if curl -s --max-time 15 -o /dev/null "$PROBE_URL"; then
@@ -240,20 +241,18 @@ else
 fi
 # The same download, started by launchd rather than by you: how a
 # LaunchAgent — the usual malware foothold — would run it.
-[[ "$(launchd_fetch /usr/bin/curl -s --max-time 12 -o /dev/null "$PROBE_URL")" == ok ]] \
-    && fail "the same download from a launchd job is refused" \
-    || pass "the same download from a launchd job is refused"
+refuse "the same download from a launchd job is refused" \
+    launchd_connects /usr/bin/curl -s --max-time 12 -o /dev/null "$PROBE_URL"
 # G14: Apple's network is a gate decision now, for macOS's own services
 # only. Before 2026-12-15 pf passed 17.0.0.0/8 for every program.
-[[ "$(launchd_fetch /usr/bin/curl -s --max-time 12 -o /dev/null http://17.253.144.10)" == ok ]] \
-    && fail "Apple's network is closed to a launchd job's curl (G14)" \
-    || pass "Apple's network is closed to a launchd job's curl (G14)"
-grep -q "GATE  away: opened" /var/log/tidegate.log && pass "the daemon logged an opening" || fail "the daemon logged an opening"
-grep -q "GATE  away: refused" /var/log/tidegate.log && pass "the daemon logged a refusal" || fail "the daemon logged a refusal"
+refuse "Apple's network is closed to a launchd job's curl (G14)" \
+    launchd_connects /usr/bin/curl -s --max-time 12 -o /dev/null http://17.253.144.10
+expect "the daemon logged an opening" grep -q "GATE  away: opened" /var/log/tidegate.log
+expect "the daemon logged a refusal" grep -q "GATE  away: refused" /var/log/tidegate.log
 
 say "== 5. back"
 "$CTL" gate away 0 --commit >/dev/null
-wait_for gate.open true 10 >/dev/null && pass "open again when you are back" || fail "open again when you are back"
+expect "open again when you are back" wait_for gate.open true 10
 expect "public internet reachable again" public_ip
 
 say "== 6. the daily report (docs/08 §13)"
@@ -269,23 +268,20 @@ for _ in $(seq 1 18); do
     sleep 5
 done
 # Quoted either way: the report uses “curly” quotes since 2026-12-15.
-grep -Eq '["“]curl["”]' "$REPORT" && pass "the report names curl as a program that connected"     || fail "the report names curl as a program that connected"
-grep -Eq "$REFUSED" "$REPORT" && pass "the report counts refused connections"     || fail "the report counts refused connections"
-grep -q "NOT SEEN:" "$REPORT" && pass "the report says what it cannot see"     || fail "the report says what it cannot see"
+expect "the report names curl as a program that connected" grep -Eq '["“]curl["”]' "$REPORT"
+expect "the report counts refused connections" grep -Eq "$REFUSED" "$REPORT"
+expect "the report says what it cannot see" grep -q "NOT SEEN:" "$REPORT"
 # The job runs `sh -c`, so launchd is the shell's parent, not curl's.
-grep -Eq 'run by: .*launchd' "$REPORT" && pass "the report says a launchd job ran curl (A9)" \
-    || fail "the report says a launchd job ran curl (A9)"
+expect "the report says a launchd job ran curl (A9)" grep -Eq 'run by: .*launchd' "$REPORT"
 say "   technical report saved: $REPORT"
 # Every connection's label as recorded: evidence for docs/09 A10.
 "$CTL" report json "$TODAY" > "${REPORT%.txt}.json" 2>/dev/null && chmod 644 "${REPORT%.txt}.json"
 
 say "== 7. Stopped recently and the watch week (docs/08 §6.7)"
-[[ "$(stopped_field curl wouldHave)" == false ]] \
-    && pass "Stopped recently lists the launchd job's curl as stopped" \
-    || fail "Stopped recently lists the launchd job's curl as stopped"
-[[ "$(stopped_field curl allowable)" == false ]] \
-    && pass "curl, a tool built into macOS, is not offered Allow" \
-    || fail "curl, a tool built into macOS, is not offered Allow"
+expect "Stopped recently lists the launchd job's curl as stopped" \
+    test "$(stopped_field curl wouldHave)" == false
+expect "curl, a tool built into macOS, is not offered Allow" \
+    test "$(stopped_field curl allowable)" == false
 # A11: the two launchd curls above make five connections (example.com has
 # two IPv4 and two IPv6 addresses, and curl tries each; Apple's address
 # once), and the report agrees: "5 servers" (VM run 10). Counting retries
@@ -296,7 +292,7 @@ tries="$(stopped_field curl count)"
 "$CTL" gate watch 10 --commit >/dev/null
 "$CTL" gate away 5 --commit >/dev/null
 sleep 3
-wait_for gate.open true 10 >/dev/null && pass "open while away in the watch week" || fail "open while away in the watch week"
+expect "open while away in the watch week" wait_for gate.open true 10
 # perl, not curl: curl is already listed as really stopped (above), and a
 # real refusal outranks a watch note. It holds the connection 3 s: the
 # owner is looked up once a second, and one that has already closed cannot
@@ -318,18 +314,17 @@ for _ in $(seq 1 10); do [[ "$(stopped_field perl wouldHave)" == true ]] && { no
          say "   the watch's judging: $(since_start | grep 'ATTRIB watch' | tail -n 6 | cut -c 23- | tr '\n' '|')"
          say "   Stopped recently: $(grep -E '"(name|wouldHave)"' "$STOPPED" 2>/dev/null | tr -s ' \n' ' ')"; }
 "$CTL" gate watch 0 --commit >/dev/null
-wait_for gate.open false 10 >/dev/null && pass "closed again once the watch ends, still away" \
-    || fail "closed again once the watch ends, still away"
+expect "closed again once the watch ends, still away" wait_for gate.open false 10
 "$CTL" gate away 0 --commit >/dev/null
 wait_for gate.open true 10 >/dev/null || fail "open again when you are back"
 
 say "== 8. remote access and the lease's DHCP server (docs/08 §6.6)"
 "$CTL" gate remote on --commit >/dev/null
 sleep 4
-[[ -n "$(pf_table tidegate_remote)" ]] && pass "remote access on fills its table" || fail "remote access on fills its table"
+expect "remote access on fills its table" test -n "$(pf_table tidegate_remote)"
 "$CTL" gate remote off --commit >/dev/null
 sleep 4
-[[ -z "$(pf_table tidegate_remote)" ]] && pass "remote access off empties it" || fail "remote access off empties it"
+expect "remote access off empties it" test -z "$(pf_table tidegate_remote)"
 server="$(ipconfig getoption en0 server_identifier)"
 pf_table tidegate_dhcp | grep -qF "$server" \
     && pass "the lease's DHCP server ($server) is in its table" \
@@ -340,16 +335,15 @@ say "   gate status: $("$CTL" gate status 2>&1 | grep 'this network')"
 
 say "== 9. Strict (docs/08 §6.5): closed while you are here too"
 "$CTL" gate strict on --commit >/dev/null
-wait_for gate.open false 10 >/dev/null && pass "closed while present in Strict" || fail "closed while present in Strict"
+expect "closed while present in Strict" wait_for gate.open false 10
 start=$SECONDS
 if curl -s --max-time 15 -o /dev/null "$PROBE_URL"; then
     pass "a download from Terminal connects in Strict (first connection took $((SECONDS - start)) s, docs/09 S1)"
 else
     fail "a download from Terminal connects in Strict"
 fi
-[[ "$(launchd_fetch /usr/bin/curl -s --max-time 12 -o /dev/null "$PROBE_URL")" == ok ]] \
-    && fail "the same download from a launchd job is refused in Strict" \
-    || pass "the same download from a launchd job is refused in Strict"
+refuse "the same download from a launchd job is refused in Strict" \
+    launchd_connects /usr/bin/curl -s --max-time 12 -o /dev/null "$PROBE_URL"
 "$CTL" gate strict off --commit >/dev/null
 wait_for gate.open true 10 >/dev/null && pass "open again with Strict off" \
     || { fail "open again with Strict off"; say_idle; }
@@ -357,9 +351,8 @@ wait_for gate.open true 10 >/dev/null && pass "open again with Strict off" \
 say "== 10. a replaced anchor is noticed and restored (docs/09 E4)"
 # First the false alarm E4 could raise: pf printing our rules differently
 # from how we normalise them would read as "replaced" on every tick.
-since_start | grep -q "held rules other than" \
-    && fail "no false 'replaced' alarm before anything was changed (pf -sr vs -nv)" \
-    || pass "no false 'replaced' alarm before anything was changed (pf -sr vs -nv)"
+anchor_replaced() { since_start | grep -q "held rules other than"; }
+refuse "no false 'replaced' alarm before anything was changed (pf -sr vs -nv)" anchor_replaced
 tick_before="$(field updatedAt)"
 # What a tamperer would load. Its outcome is printed: in run 4 nothing was
 # noticed, and whether the swap even happened was not recorded.
@@ -368,7 +361,7 @@ swap_error="$(echo "pass out quick all" | pfctl -a tidegate -f - 2>&1)" \
     || say "   the swap itself failed: $swap_error"
 say "   anchor right after the swap: ${swapped:-?}"
 noticed=no
-for _ in $(seq 1 45); do since_start | grep -q "held rules other than" && { noticed=yes; break; }; sleep 1; done
+for _ in $(seq 1 45); do anchor_replaced && { noticed=yes; break; }; sleep 1; done
 if [[ $noticed == yes ]]; then
     pass "the swapped anchor is recorded within a tick"
 else
@@ -376,8 +369,8 @@ else
     say "   status written at $tick_before, then at $(field updatedAt) (unchanged: no tick ran)"
     say "   ledger's last lines: $(tail -n 3 /var/db/tidegate/audit.jsonl 2>/dev/null | tr '\n' ' ')"
 fi
-pfctl -a tidegate -sr 2>/dev/null | grep -q "<tidegate_open>" \
-    && pass "and our rules are back" || fail "and our rules are back"
+our_rules_loaded() { pfctl -a tidegate -sr 2>/dev/null | grep -q "<tidegate_open>"; }
+expect "and our rules are back" our_rules_loaded
 
 say "== 11. selftest while the daemon runs (docs/09 E3)"
 # Three runs at whatever point of the daemon's 30 s cycle they land: before

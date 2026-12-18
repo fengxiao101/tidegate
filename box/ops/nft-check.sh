@@ -14,14 +14,7 @@
 set -euo pipefail
 
 IMAGE=tidegate-nft:local
-HERE="$(cd "$(dirname "$0")" && pwd)"
+. "$(cd "$(dirname "$0")" && pwd)/host-lib.sh"
 
-command -v docker >/dev/null || {
-    echo "error: no docker. See the header of this script." >&2
-    exit 2
-}
-docker image inspect "$IMAGE" >/dev/null 2>&1 || {
-    echo "building $IMAGE (once)..." >&2
-    docker build -q -f "$HERE/nft-check.Dockerfile" -t "$IMAGE" "$HERE/.." >/dev/null
-}
+ensure_image "$IMAGE" nft-check.Dockerfile
 exec docker run --rm -i --cap-add=NET_ADMIN "$IMAGE" nft -c -f -

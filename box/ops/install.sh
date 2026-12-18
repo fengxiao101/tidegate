@@ -18,27 +18,12 @@
 # deleted table within a tick.
 set -eu
 
-# Python 3.11+: never import from the current directory. Without this, a root
-# run from someone else's directory imports any tidegate/ or argparse.py
-# planted there — the keyholder's sudo, running the owner's code.
-export PYTHONSAFEPATH=1
-
 HERE=$(cd "$(dirname "$0")" && pwd)
 SOURCE=$(cd "$HERE/.." && pwd)          # holds the tidegate/ package
-PREFIX=/opt/tidegate
+. "$HERE/lib.sh"                         # say, run, the platform, PREFIX
 ETC=/etc/tidegate
 POLICY=$ETC/policy.json
-
-COMMIT=0
-FORCE=0
 NEW_POLICY=""
-
-die() { echo "error: $*" >&2; exit 2; }
-say() { echo "$*"; }
-step() { echo "  $*"; }
-run() {
-    if [ "$COMMIT" -eq 1 ]; then "$@"; else echo "  would run: $*"; fi
-}
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -50,24 +35,14 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-[ "$COMMIT" -eq 0 ] || [ "$(id -u)" -eq 0 ] || die "--commit needs root"
+require_root_for_commit
 
 # --- which platform -----------------------------------------------------------
 
-# Where the `tidegate` command goes: on PATH for that platform. OpenWrt's
-# PATH has no /usr/local/bin; on Debian /usr/bin belongs to the package
-# manager.
-if [ -f /etc/openwrt_release ]; then
-    PLATFORM=openwrt
-    COMMAND=/usr/bin/tidegate
-elif [ -d /run/systemd/system ]; then
-    PLATFORM=systemd
-    COMMAND=/usr/local/bin/tidegate
-else
-    die "neither OpenWrt nor a running systemd. The service files are
+detect_platform
+[ "$PLATFORM" != none ] || die "neither OpenWrt nor a running systemd. The service files are
        ops/tidegate.init (procd) and ops/tidegate.service (systemd);
        install by hand, and run doctor afterwards."
-fi
 STATE_DIR=/var/lib/tidegate
 
 say "Installing Tidegate Layer 0 on $PLATFORM"
@@ -138,12 +113,9 @@ new_code --policy "$POLICY_NOW" --audit-log /dev/null \
 # A block is in force if the live table drops, or if the installed policy and
 # lock say one should be: `nft delete table` empties the first, not the second.
 BLOCKING=0
-if nft list table inet tidegate 2>/dev/null | grep -q ' drop'; then BLOCKING=1; fi
+if table_drops; then BLOCKING=1; fi
 if [ -f "$POLICY" ]; then
-    # 0 yes, 1 no; anything else (it could not tell) counts as a block.
-    SAYS=0
-    new_code --policy "$POLICY" blocking >/dev/null 2>&1 || SAYS=$?
-    [ "$SAYS" -eq 1 ] || BLOCKING=1
+    if says_blocking new_code --policy "$POLICY"; then BLOCKING=1; fi
 elif [ -n "$NEW_POLICY" ] && [ -d "$PREFIX/tidegate" ]; then
     # Installed, but its policy is gone: deleting it must not open the gate
     # (third review). Nothing to compare with, so any new policy is looser.
@@ -192,16 +164,10 @@ say ""
 # within a tick, so stop it before deleting the table (README "If the box
 # strands you offline").
 say "RECOVERY - write this down now. As root on the box:"
-case "$PLATFORM" in
-    openwrt) say "  /etc/init.d/tidegate stop && /etc/init.d/tidegate disable" ;;
-    *)       say "  systemctl disable --now tidegate" ;;
-esac
-say "  nft delete table inet tidegate"
-say "  rm -f /etc/dnsmasq.d/tidegate-blocklist.conf /tmp/dnsmasq*.d/tidegate-blocklist.conf"
-case "$PLATFORM" in
-    openwrt) say "  /etc/init.d/dnsmasq restart" ;;
-    *)       say "  systemctl restart dnsmasq" ;;
-esac
+say "  $(service_command stop) && $(service_command disable)"
+say "  nft delete table $TABLE"
+say "  rm -f $BLOCKLISTS"
+say "  $(restart_dnsmasq_command)"
 say "Or, for good: sh $SOURCE/ops/uninstall.sh --commit --force (recorded)."
 say ""
 
@@ -292,23 +258,12 @@ say "4. verifying"
 # "Installed" is not "running". A service that crashes on start installs
 # without complaint and enforces nothing — that happened on OpenWrt, where the
 # status page needed a codec python3-light lacks and took the daemon with it.
-service_running() {
-    if [ "$PLATFORM" = openwrt ]; then
-        ubus call service list '{"name":"tidegate"}' 2>/dev/null | grep -q '"running": true'
-    else
-        systemctl is-active --quiet tidegate
-    fi
-}
 if [ "$COMMIT" -eq 1 ]; then
     sleep 6
     if ! service_running; then
         echo "" >&2
         echo "FAILED: the service is installed but NOT RUNNING, so nothing is enforced." >&2
-        if [ "$PLATFORM" = openwrt ]; then
-            echo "Its last words:  logread | grep tidegate | tail -20" >&2
-        else
-            echo "Its last words:  journalctl -u tidegate -n 20" >&2
-        fi
+        echo "Its last words:  $(service_log_command)" >&2
         exit 1
     fi
     step "the service is running"
