@@ -38,15 +38,24 @@ will be listed here.
   Its numbers are tiles with icons and a ring, each fact to check has an
   icon, a bar chart shows who went online, and the AI summary is folded.
 
+### A more polished demo (2026-12-18)
+
+- The demo video is re-filmed through the new menu and report, and framed
+  better: menus cut out cleanly, a ring on what to look at, a drawn diagram
+  of the gate closing, and a title and end card. The README opens with a
+  thumbnail that plays it.
+
 ### Found while re-recording the demo (2026-12-18)
 
 - **An updated app is offered "Pair" as soon as the menu opens.** The
   service trusts only the exact app it was set up with. After an update,
   opening the menu showed only "Couldn't communicate with a helper
   application" and no way forward.
-- **The menu should shrink back when rows go.** Removing stopped programs
-  left it at its old height, the content floating in an empty band. Its
-  height is now pinned to its content; not yet confirmed in a real menu.
+- **The menu should shrink back when rows go.** Removing stopped programs,
+  or switching off, left it at its old height, the content floating in an
+  empty band. Pinning its height to its content did not fix it (checked in
+  the VM); the menu now sets its window's height itself. Not yet confirmed
+  in the VM.
 - **"Would have stopped" only when nothing in the list was really
   stopped.** The list outlives a reinstall, so real blocks from before can
   sit in it during the first week.

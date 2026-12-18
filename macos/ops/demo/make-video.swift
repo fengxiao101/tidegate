@@ -6,8 +6,8 @@
 //   swift make-video.swift FRAMES_DIR OUT_DIR --stills 6 12.5   (check frames)
 //
 // FRAMES_DIR holds the captures named in `scenes` below (taken from the
-// test VM while driving Tidegate's menu). OUT_DIR gets tidegate-demo.mp4
-// and tidegate-demo.gif.
+// test VM while driving Tidegate's menu). OUT_DIR gets tidegate-demo.mp4,
+// tidegate-demo.gif and tidegate-demo-poster.png (the README's thumbnail).
 //
 // Every picture is a real capture. What is drawn here is only framing:
 // motion, a ring on what to look at, and one diagram of the idea.
@@ -686,21 +686,47 @@ func writeGIF(_ chosen: [Scene], pictures: [String: CGImage], to url: URL) {
     CGImageDestinationFinalize(destination)
 }
 
-/// Single frames at `times` (seconds into the whole video), to check the
-/// look without watching it all.
-func writeStills(_ chosen: [Scene], pictures: [String: CGImage], times: [Double], to folder: URL) {
+/// The video's frames at `times` (seconds into it).
+func stills(_ chosen: [Scene], pictures: [String: CGImage], at times: [Double]) -> [Double: CGImage] {
     let fps = 30.0
-    let wanted = Set(times.map { Int($0 * fps) })
+    let wanted = Dictionary(times.map { (Int($0 * fps), $0) }, uniquingKeysWith: { first, _ in first })
+    var found: [Double: CGImage] = [:]
     var index = 0
     frames(of: chosen, pictures: pictures, fps: fps, size: videoSize) { image in
-        if wanted.contains(index) {
-            let data = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [:])!
-            let name = String(format: "still-%05.1f.jpg", Double(index) / fps)
-            try? data.write(to: folder.appendingPathComponent(name))
-        }
+        if let time = wanted[index] { found[time] = image }
         index += 1
     }
+    return found
 }
+
+func save(_ image: CGImage, as type: NSBitmapImageRep.FileType, to url: URL) throws {
+    try NSBitmapImageRep(cgImage: image).representation(using: type, properties: [:])!.write(to: url)
+}
+
+/// The README's thumbnail: a frame of the video with a play button, so it
+/// reads as "click to watch".
+func poster(from frame: CGImage) -> CGImage {
+    let context = makeContext(videoSize)
+    context.draw(frame, in: CGRect(origin: .zero, size: videoSize))
+    context.translateBy(x: 0, y: videoSize.height)
+    context.scaleBy(x: 1, y: -1)
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+    defer { NSGraphicsContext.restoreGraphicsState() }
+    let words = text("Watch the 1-minute demo", font(24, .semibold), .white, centered: false)
+    let pill = CGRect(x: 650, y: 580, width: words.size().width + 96, height: 64)
+    context.setShadow(offset: CGSize(width: 0, height: 8), blur: 24, color: NSColor.black.withAlphaComponent(0.5).cgColor)
+    context.setFillColor(green.cgColor)
+    context.addPath(CGPath(roundedRect: pill, cornerWidth: 32, cornerHeight: 32, transform: nil))
+    context.fillPath()
+    context.setShadow(offset: .zero, blur: 0, color: nil)
+    drawSymbol("play.fill", size: 24, color: .white, center: CGPoint(x: pill.minX + 40, y: pill.midY))
+    words.draw(at: CGPoint(x: pill.minX + 66, y: pill.midY - words.size().height / 2))
+    return context.makeImage()!
+}
+
+/// Seconds into the video for the poster: "You come back", ring showing.
+let posterTime = 39.0
 
 func loadImage(_ name: String, from folder: URL) -> CGImage {
     let url = folder.appendingPathComponent(name)
@@ -723,12 +749,16 @@ let names = Set(scenes.compactMap(\.image))
 let pictures = Dictionary(uniqueKeysWithValues: names.map { ($0, loadImage($0, from: framesFolder)) })
 
 if let flag = arguments.firstIndex(of: "--stills") {
-    writeStills(scenes, pictures: pictures, times: arguments[(flag + 1)...].compactMap(Double.init),
-                to: outFolder)
+    let times = arguments[(flag + 1)...].compactMap(Double.init)
+    for (time, image) in stills(scenes, pictures: pictures, at: times) {
+        try save(image, as: .jpeg, to: outFolder.appendingPathComponent(String(format: "still-%05.1f.jpg", time)))
+    }
     print("wrote stills to \(outFolder.path)")
 } else {
     try writeVideo(scenes, pictures: pictures, to: outFolder.appendingPathComponent("tidegate-demo.mp4"))
     writeGIF(gifScenes.map { scenes[$0] }, pictures: pictures,
              to: outFolder.appendingPathComponent("tidegate-demo.gif"))
-    print("wrote tidegate-demo.mp4 and tidegate-demo.gif to \(outFolder.path)")
+    let frame = stills(scenes, pictures: pictures, at: [posterTime])[posterTime]!
+    try save(poster(from: frame), as: .png, to: outFolder.appendingPathComponent("tidegate-demo-poster.png"))
+    print("wrote tidegate-demo.mp4, .gif and -poster.png to \(outFolder.path)")
 }
