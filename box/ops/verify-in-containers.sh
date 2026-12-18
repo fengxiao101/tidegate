@@ -45,6 +45,16 @@ trap cleanup EXIT
 
 say() { printf '\n== %s\n' "$1"; }
 die() { printf '\nFAILED: %s\n' "$1" >&2; exit 1; }
+# Polls rather than sleeping a fixed time: a busy CI runner can take several
+# times as long as a laptop, and a fixed sleep there fails a working box.
+within() {  # within SECONDS command [args...]
+    local deadline=$((SECONDS + $1)); shift
+    until "$@" >/dev/null 2>&1; do
+        [ "$SECONDS" -ge "$deadline" ] && return 1
+        sleep 1
+    done
+}
+client_blocked() { ! docker exec "$CLIENT" curl -s -o /dev/null -m 3 http://1.1.1.1/; }
 
 command -v docker >/dev/null || die "no docker. See the header of this script."
 docker image inspect "$IMAGE" >/dev/null 2>&1 || {
@@ -112,7 +122,8 @@ docker exec "$BOX" sh -c "$TIDEGATE apply --commit" || die "apply failed"
 # state and asks for an unlock, so the test checks for it rather than
 # assuming it.
 docker exec -d "$BOX" sh -c "$TIDEGATE serve >/tmp/serve.log 2>&1"
-sleep 2
+within 20 docker exec "$BOX" curl -s -o /dev/null -m 2 http://127.0.0.1:8777/status.json \
+    || die "the status page did not come up. See /tmp/serve.log in the box."
 
 say "THE TEST: probing from the blocked client"
 docker exec "$CLIENT" sh /opt/ops/verify-from-client.sh "$BOX_IP"
@@ -168,9 +179,8 @@ docker exec "$BOX" sh -c 'pkill -f "tidegate.*run" || true; sleep 1'
 docker exec -d "$BOX" sh -c 'python3 -m tidegate --policy /tmp/boundary.json \
     --lock-store /tmp/block.json --audit-log /tmp/baudit.jsonl run --tick 2 \
     >/tmp/boundary.log 2>&1'
-sleep 4
-docker exec "$CLIENT" curl -s -o /dev/null -m 5 http://1.1.1.1/ \
-    && die "the window $window_start-$window_end should be in force, but the
+within 20 client_blocked \
+    || die "the window $window_start-$window_end should be in force, but the
        client has internet. Nothing after this would mean anything."
 echo "  blocked inside the window ($window_start-$window_end UTC)"
 

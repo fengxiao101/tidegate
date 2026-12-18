@@ -23,7 +23,12 @@ SRC="$(cd "$HERE/.." && pwd)"
 if [ $# -gt 0 ]; then PLATFORMS=("$@"); else PLATFORMS=(openwrt systemd); fi
 NAME=gk-verify-install
 
-die() { printf '  FAILED: %s\n' "$1" >&2; docker rm -f "$NAME" >/dev/null 2>&1; exit 1; }
+# On failure, the service's own log comes too: CI keeps only this output.
+die() {
+    printf '  FAILED: %s\n' "$1" >&2
+    [ -n "${LOGS:-}" ] && docker exec "$NAME" sh -c "$LOGS | tail -n 40" >&2 2>/dev/null
+    docker rm -f "$NAME" >/dev/null 2>&1; exit 1
+}
 say() { printf '\n== %s\n' "$1"; }
 ok() { printf '  ok: %s\n' "$1"; }
 # The command's own exit status, not the filter's: `grep -v` exits 1 when it
@@ -35,6 +40,18 @@ in_box() {
     return $status
 }
 trap 'docker rm -f "$NAME" >/dev/null 2>&1' EXIT
+
+# Polls rather than sleeping a fixed time: an init on a busy CI runner can
+# take several times as long as on a laptop. A fixed 14 s after the reboot
+# failed there while the service was only slow, not broken.
+within() {  # within SECONDS command [args...]
+    local deadline=$((SECONDS + $1)); shift
+    until "$@" >/dev/null 2>&1; do
+        [ "$SECONDS" -ge "$deadline" ] && return 1
+        sleep 1
+    done
+}
+BLOCKING='nft list table inet tidegate | grep -q " drop"'
 
 # Both, in either order: docker exec forwards stdout and stderr separately, so
 # the refusal (stderr) can arrive after "exit=1" (stdout). An ordered pattern
@@ -54,12 +71,16 @@ for platform in "${PLATFORMS[@]}"; do
         openwrt)
             IMAGE=tidegate-openwrt:local; FILE=openwrt-test.Dockerfile
             RUN=(--privileged "$IMAGE" /sbin/init)
+            BOOTED='ubus call service list >/dev/null'
             RUNNING='ubus call service list "{\"name\":\"tidegate\"}" | grep -q "\"running\": true"'
             LOGS='logread' ;;
         systemd)
             IMAGE=tidegate-systemd:local; FILE=systemd-test.Dockerfile
             RUN=(--privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw
                  --tmpfs /run --tmpfs /run/lock "$IMAGE")
+            # "starting" until boot finishes; "degraded" only means some
+            # unrelated unit failed in the container.
+            BOOTED='systemctl is-system-running | grep -qE "running|degraded"'
             RUNNING='systemctl is-active --quiet tidegate'
             LOGS='journalctl -u tidegate --no-pager' ;;
         *) echo "unknown platform: $platform (openwrt or systemd)" >&2; exit 2 ;;
@@ -71,7 +92,7 @@ for platform in "${PLATFORMS[@]}"; do
         || die "could not build $IMAGE"
     docker rm -f "$NAME" >/dev/null 2>&1
     docker run -d --name "$NAME" "${RUN[@]}" >/dev/null 2>&1 || die "could not start $IMAGE"
-    sleep 9
+    within 90 in_box "$BOOTED" || die "$platform's init did not finish booting"
     docker cp "$SRC" "$NAME":/root/tidegate >/dev/null || die "could not copy the package in"
     printf '%s\n' "$POLICY" | docker exec -i "$NAME" sh -c 'cat > /root/policy.json'
 
@@ -84,8 +105,7 @@ for platform in "${PLATFORMS[@]}"; do
 
     out=$(in_box "sh /root/tidegate/ops/install.sh --policy /root/policy.json --commit")
     case "$out" in *"the service is running"*) ;; *) die "install: $out" ;; esac
-    sleep 3
-    in_box 'nft list table inet tidegate | grep -q " drop"' >/dev/null || die "no block after install"
+    within 30 in_box "$BLOCKING" || die "no block after install"
     in_box '[ -f /etc/tidegate/policy.last-good.json ]' >/dev/null || die "no last-good copy"
     if [ "$platform" = openwrt ]; then
         # sysupgrade keeps only what keep.d lists; the ledger must be in it.
@@ -136,10 +156,9 @@ json.dump({**p, \"windows\": []}, open(\"/root/looser.json\", \"w\"))"' >/dev/nu
     # One flipped bit in the installed policy, then a reboot: nftables starts
     # empty, so anything enforced afterwards was put there by the service.
     in_box "python3 -c \"p='/etc/tidegate/policy.json'; d=bytearray(open(p,'rb').read()); d[d.index(b'Phone')]^=0x80; open(p,'wb').write(d)\""
-    docker restart "$NAME" >/dev/null; sleep 14
-    in_box "$RUNNING" >/dev/null || die "after a reboot with a damaged policy the service is not running"
-    in_box 'nft list table inet tidegate | grep -q " drop"' >/dev/null \
-        || die "after a reboot with a damaged policy NOTHING is enforced"
+    docker restart "$NAME" >/dev/null
+    within 90 in_box "$RUNNING" || die "after a reboot with a damaged policy the service is not running"
+    within 30 in_box "$BLOCKING" || die "after a reboot with a damaged policy NOTHING is enforced"
     in_box "$LOGS | grep -q 'POLICY UNUSABLE'" >/dev/null || die "the fallback was not logged"
     ok "damaged policy + reboot: still blocked, from the last good copy, and it says so"
     printf '%s\n' "$POLICY" | docker exec -i "$NAME" sh -c 'cat > /etc/tidegate/policy.json'
