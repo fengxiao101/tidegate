@@ -47,7 +47,10 @@ let scenes: [Scene] = [
           heading: "Turn it on",
           words: "One click. Websites, calls and messages work just as before.",
           seconds: 5),
-    Scene(image: "04-browsing-helper-appears.jpg", layout: .full(crop: nil),
+    // Cropped: the left holds the desktop's weather widget (it names a
+    // city) and the bottom the Dock.
+    Scene(image: "04-browsing-helper-appears.jpg",
+          layout: .full(crop: CGRect(x: 0.17, y: 0.0, width: 0.83, height: 0.83)),
           heading: "You keep browsing as normal",
           words: "Nothing feels different. But look at the top right corner…",
           seconds: 5),

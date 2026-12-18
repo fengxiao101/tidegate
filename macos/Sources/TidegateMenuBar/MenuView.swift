@@ -1,0 +1,491 @@
+// MenuView — what drops down from the menu bar icon.
+//
+// One card says the state in a word and a line, with the switch beside it.
+// Below it only what someone may need now: what was stopped, and the
+// report. Everything rarer is in Settings, so the menu stays short.
+//
+// WATCH OUT: this is a menu bar *window* (MenuBarExtra .window style). It
+// keeps its views between openings, so anything that must be fresh on
+// opening reloads on didBecomeKey, not onAppear (StoppedSection).
+
+import AppKit
+import SwiftUI
+import TidegateCore
+
+struct TidegateMenu: View {
+    @EnvironmentObject private var model: MenuBarModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            StatusCard()
+            content
+            notices
+            Divider()
+            footer
+        }
+        .padding(14)
+        .frame(width: 320)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch model.state {
+        case .needsSetup:
+            SetupView()
+        case .available:
+            Explainer("Turn it on to keep programs you are not using off the internet. "
+                      + "Everything you use keeps working.")
+            ReportButton()
+        case .pausing, .resuming:
+            EmptyView()
+        case .quickPause:
+            WideButton(title: "Back Online", action: model.resume)
+            Explainer("Your local network (printers, shared folders) still works.")
+        case .scheduledOrLocked:
+            Explainer("A schedule owns this block. It ends on its own.")
+        case .protected:
+            if model.watchUntil != nil { WatchCard() }
+            StoppedSection()
+            ReportButton()
+        case .notResponding(let message):
+            Explainer(message + " The internet may or may not be paused right now.")
+            if model.hasUnconfirmedRequest {
+                WideButton(title: "Try Again", action: model.retry)
+            }
+        case .problem(let detail):
+            Explainer("Tidegate cannot confirm what it is enforcing.")
+            WideButton(title: "Check Tidegate", action: model.showCheck)
+            Text(detail)
+                .font(.caption.monospaced())
+                .textSelection(.enabled)
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+
+    /// Pairing and failures: rare, so shown only when they happen.
+    @ViewBuilder
+    private var notices: some View {
+        if model.needsPairing {
+            HStack {
+                Text("This copy of Tidegate is new to its service.")
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("Pair", action: model.pair).controlSize(.small)
+            }
+        }
+        ForEach([model.sendError, model.adminFailure].compactMap { $0 }, id: \.self) {
+            Text($0)
+                .font(.caption)
+                .foregroundStyle(.red)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var footer: some View {
+        HStack {
+            SettingsMenu()
+            Spacer()
+            Button("Quit") { NSApplication.shared.terminate(nil) }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Quitting the menu does not turn Tidegate off; the service keeps running.")
+        }
+        .font(.callout)
+    }
+}
+
+// MARK: - The status card
+
+/// The state at a glance: an icon (shape and colour, so it reads without
+/// colour vision), one word, one line, and the switch.
+private struct StatusCard: View {
+    @EnvironmentObject private var model: MenuBarModel
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: model.state.symbolName)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 40, height: 40)
+                .background(model.tint.gradient, in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.headline).font(.title3.weight(.semibold))
+                Text(model.subline)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 8)
+            trailing
+        }
+        .padding(12)
+        .background(model.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    @ViewBuilder
+    private var trailing: some View {
+        switch model.state {
+        case .available, .protected:
+            // A switch, not a button: it says what it does and where it is.
+            Toggle("Tidegate", isOn: Binding(get: { model.state != .available },
+                                             set: { model.setGate($0) }))
+                .toggleStyle(MainSwitch())
+                .labelsHidden()
+                .accessibilityLabel(model.state == .available ? "Turn Tidegate on" : "Turn Tidegate off")
+        case .pausing, .resuming:
+            ProgressView().controlSize(.small)
+        default:
+            EmptyView()
+        }
+    }
+}
+
+extension MenuBarModel {
+    /// Blue while watching: green would claim a protection not given yet.
+    var tint: Color {
+        if state.isProtected, watchUntil != nil { return .blue }
+        return state.color
+    }
+
+    /// The status card's word.
+    var headline: String {
+        switch state {
+        case .needsSetup: "Not set up"
+        case .available: "Off"
+        case .pausing: "Going offline…"
+        case .resuming: "Coming back online…"
+        case .quickPause: "Offline"
+        case .scheduledOrLocked: "Blocked by schedule"
+        case .protected: watchUntil == nil ? "Protected" : "Learning"
+        case .notResponding: "Not responding"
+        case .problem: "Needs attention"
+        }
+    }
+
+    /// The status card's line: what that word means right now.
+    var subline: String {
+        switch state {
+        case .needsSetup: "One password, once"
+        case .available: "Normal internet"
+        case .pausing, .resuming: "Checking that it holds"
+        case .quickPause(let endsAt):
+            endsAt.map { "Until \($0.formatted(date: .omitted, time: .shortened))" }
+                ?? "Until you come back online"
+        case .scheduledOrLocked: "Ends on its own"
+        case .protected(let open, _, _):
+            if let until = watchUntil { "Starts blocking \(until.formatted(.dateTime.month(.abbreviated).day()))" }
+            else if strict { "Strict: opens only when needed" }
+            else if open { "Open for what you're using" }
+            else { "Closed while you're away" }
+        case .notResponding: "The service did not answer"
+        case .problem: "It cannot confirm it is working"
+        }
+    }
+}
+
+// MARK: - Stopped recently
+
+/// Every program the gate refused (or, watching, would have), so a block is
+/// never silent. A list, never a pop-up (docs/08 §9).
+private struct StoppedSection: View {
+    @EnvironmentObject private var model: MenuBarModel
+    /// More would push the report out of the menu.
+    private let shown = 4
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(model.watchUntil == nil ? "Stopped recently" : "Would have stopped")
+                .font(.subheadline.weight(.semibold))
+            if model.stopped.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Nothing stopped yet").font(.callout)
+                        Text("If something isn't working, look here first.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(model.stopped.prefix(shown).enumerated()), id: \.element.family) { index, program in
+                        if index > 0 { Divider().padding(.leading, 44) }
+                        StoppedRow(program: program)
+                    }
+                }
+                .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+                if model.stopped.count > shown {
+                    Text("and \(model.stopped.count - shown) more")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .onAppear(perform: model.loadStopped)
+        // GOTCHA: onAppear runs only on the first opening (see the header):
+        // the list stayed "Nothing yet" while the gate stopped a program 106
+        // times (VM, 2026-12-17). Opening the menu makes its window key.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            model.loadStopped()
+        }
+    }
+}
+
+private struct StoppedRow: View {
+    @EnvironmentObject private var model: MenuBarModel
+    let program: StoppedProgram
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: kind.symbol)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(kind.tint)
+                .frame(width: 26, height: 26)
+                .background(kind.tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(program.name).font(.callout.weight(.medium)).lineLimit(1)
+                Text(kind.words).font(.caption).foregroundStyle(kind.wordsStyle)
+                Text(tries).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            if program.allowable {
+                Button("Allow") { model.allow(program) }
+                    .controlSize(.small)
+                    .accessibilityLabel("Allow \(program.name)")
+            }
+            Button {
+                model.keepBlocked(program)
+            } label: {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+            }
+            .buttonStyle(.plain)
+            .help("Keep blocked and remove from this list")
+            // The icon alone reads as "x mark" to VoiceOver.
+            .accessibilityLabel("Keep \(program.name) blocked")
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+    }
+
+    private var tries: String {
+        let times = program.count == 1 ? "Tried once" : "Tried \(program.count) times"
+        return "\(times), last at \(program.last.formatted(date: .omitted, time: .shortened))"
+    }
+
+    private var kind: Kind { Kind(program) }
+
+    /// What a person needs to know about who made it, in a few words.
+    private struct Kind {
+        let symbol: String
+        let tint: Color
+        let words: String
+        /// Stays blocked reads in its colour; waiting is ordinary.
+        var wordsStyle: Color { tint == .secondary ? .secondary : tint }
+
+        init(_ program: StoppedProgram) {
+            if program.allowable {
+                (symbol, tint, words) = ("app.badge.checkmark", .blue, "Known maker")
+            } else if program.family.hasPrefix("apple:") {
+                // Said the same of macOS's location service as of curl,
+                // until the demo recording (docs/09 A12).
+                switch program.generalTool {
+                case false?: (symbol, tint, words) = ("apple.logo", .secondary, "Part of macOS: waits until you're back")
+                case true?: (symbol, tint, words) = ("terminal", .orange, "Built-in tool: stays blocked")
+                case nil: (symbol, tint, words) = ("apple.logo", .orange, "Built into macOS: stays blocked")
+                }
+            } else {
+                (symbol, tint, words) = ("questionmark.app.dashed", .red, "Unknown maker: stays blocked")
+            }
+        }
+    }
+}
+
+// MARK: - The rest of the menu
+
+/// The watch week: what it is, and the way out of it early.
+private struct WatchCard: View {
+    @EnvironmentObject private var model: MenuBarModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Your first week: Tidegate notes what it would stop, so you can allow "
+                  + "what you need before it blocks anything.", systemImage: "eye")
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Start Protecting Now", action: model.protectNow)
+                .controlSize(.small)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.blue.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+/// The daily report, one click away. It also arrives each morning as a
+/// notification (DailyReports.deliverIfDue).
+private struct ReportButton: View {
+    @EnvironmentObject private var reports: DailyReports
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                reports.show(day: DailyReports.day(offset: 0))
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "doc.text.magnifyingglass")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.white)
+                        .frame(width: 28, height: 28)
+                        .background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 7))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Today's report").font(.callout.weight(.medium))
+                        Text("What went online, in plain words")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if reports.loading {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                    }
+                }
+                .padding(8)
+                .contentShape(Rectangle())
+                .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+            }
+            .buttonStyle(.plain)
+            .disabled(reports.loading)
+            .accessibilityLabel("Show today's report")
+            if let failure = reports.failure {
+                Text(failure).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+/// Everything rarer than the switch, the list and the report.
+private struct SettingsMenu: View {
+    @EnvironmentObject private var model: MenuBarModel
+    @EnvironmentObject private var reports: DailyReports
+
+    var body: some View {
+        Menu {
+            if case .protected(_, let trusted, _) = model.state {
+                Toggle("Trust This Network", isOn: Binding(get: { trusted },
+                                                           set: { model.trustThisNetwork($0) }))
+                // Strict and remote access warn before they turn on.
+                Toggle("Strict Mode…", isOn: Binding(get: { model.strict }, set: { model.setStrict($0) }))
+                Toggle("Allow Remote Access…", isOn: Binding(get: { model.remoteAccess },
+                                                             set: { model.setRemoteAccess($0) }))
+                Divider()
+            }
+            if model.state == .available || model.state.isProtected {
+                Menu("Go Offline") {
+                    ForEach(DurationChoice.allCases) { choice in
+                        Button(choice.label) {
+                            model.duration = choice
+                            model.pause()
+                        }
+                    }
+                }
+            }
+            Button("Yesterday's Report") { reports.show(day: DailyReports.day(offset: -1)) }
+            Divider()
+            Toggle("Open at Login", isOn: Binding(get: { model.loginItem == .on },
+                                                  set: { model.setOpensAtLogin($0) }))
+            Button("Check Tidegate…", action: model.showCheck)
+            if model.state.canUninstall {
+                Button(model.adminRunning == .uninstall ? "Uninstalling…" : "Uninstall Tidegate…",
+                       action: model.uninstall)
+                    .disabled(model.adminRunning != nil)
+            }
+        } label: {
+            Label("Settings", systemImage: "gearshape")
+                .font(.callout)
+        }
+        .menuStyle(.borderlessButton)
+        .controlSize(.small)
+        .fixedSize()
+    }
+}
+
+private struct SetupView: View {
+    @EnvironmentObject private var model: MenuBarModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Explainer("Tidegate keeps programs you are not using off the internet. It needs a "
+                      + "small background service, installed with your password once.")
+            WideButton(title: model.adminRunning == .setUp ? "Setting up and testing…" : "Set Up Tidegate",
+                       busy: model.adminRunning == .setUp, action: model.setUpService)
+                .disabled(model.adminRunning != nil)
+            Explainer("It pauses the internet for a few seconds to prove the block works. "
+                      + "If that fails, everything is removed again.")
+        }
+    }
+}
+
+// MARK: - Small parts
+
+private struct Explainer: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// The on/off switch, drawn: AppKit's greys out whenever its window is not
+/// key, so "On" looked like "Off" in the pictures in docs/ and the demo.
+private struct MainSwitch: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            Capsule()
+                .fill(configuration.isOn ? Color.green : Color.gray.opacity(0.4))
+                .frame(width: 46, height: 26)
+                .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+                    Circle().fill(.white).shadow(radius: 1, y: 0.5).padding(2)
+                }
+                .animation(.snappy(duration: 0.15), value: configuration.isOn)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityValue(configuration.isOn ? "On" : "Off")
+    }
+}
+
+private struct WideButton: View {
+    let title: String
+    var busy = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                if busy { ProgressView().controlSize(.small) }
+                Text(title)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+    }
+}
+
+extension MenuState {
+    var isProtected: Bool {
+        if case .protected = self { return true }
+        return false
+    }
+}

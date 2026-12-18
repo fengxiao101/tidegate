@@ -45,8 +45,8 @@ demo: all it does is knock on a website.
 
 <table>
 <tr>
-<td width="33%"><img src="docs/images/menu-protected.png" alt="The Tidegate menu while you are away: on, closed to unknown programs, with two programs listed under Stopped recently and the options below"></td>
-<td width="33%"><img src="docs/images/menu-first-week.png" alt="The Tidegate menu in its first week: watching only, listing what it would have stopped, with Start Protecting Now"></td>
+<td width="33%"><img src="docs/images/menu-protected.png" alt="The Tidegate menu while you are away: a green Protected card with its switch on, two programs under Stopped recently with who made them, and a Today's report button"></td>
+<td width="33%"><img src="docs/images/menu-first-week.png" alt="The Tidegate menu in its first week: a blue Learning card, what it would have stopped, and Start Protecting Now"></td>
 <td width="33%"><img src="docs/images/check-tidegate.png" alt="The Check Tidegate window: plain-language checks with OK, note and problem marks"></td>
 </tr>
 <tr>
@@ -56,10 +56,10 @@ demo: all it does is knock on a website.
 </tr>
 </table>
 
-<img src="docs/images/daily-report.png" alt="The daily report, simple version: an AI summary on top, then what needs a look, what was blocked, and how long the internet was closed">
+<img src="docs/images/daily-report.png" alt="The daily report: the day and what it comes to, three numbers, then cards for what to check, what was blocked and an AI summary">
 
-The daily report, in its plain version. The summary on top is written on
-the Mac by Apple's on-device model, and labelled as AI.
+The daily report, one click from the menu. The AI summary at the end is
+written on the Mac by Apple's on-device model, and labelled as AI.
 
 These pictures are drawn by the app's own interface code with sample data
 (`TidegateMenuBar --snapshot`); the report's summary is the real on-device

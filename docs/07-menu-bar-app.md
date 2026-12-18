@@ -7,6 +7,11 @@
 > table. Quick pause and locked sessions below describe engine features that
 > stay in the engine but leave the app's main menu.
 
+> **Layout, 2026-12-18.** The menu is one status card (an icon, a word, a
+> line, the switch), then "Stopped recently" and "Today's report"; every
+> other option is in a Settings menu (`macos/Sources/TidegateMenuBar/MenuView.swift`).
+> The sketches in §2 predate it.
+
 This document describes the intended Tidegate experience on macOS. It is the
 starting point for UI work. The command-line tool remains useful for tests and
 diagnostics, but it is not the intended user interface.

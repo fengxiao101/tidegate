@@ -6,6 +6,20 @@ will be listed here.
 
 ## Unreleased
 
+### A simpler, clearer menu and report (2026-12-18)
+
+- The menu opens on one card: the state in a word ("Protected", "Off",
+  "Learning"), a line saying what that means, and the switch. Below it,
+  only what was stopped and the report. Trust, Strict, remote access,
+  going offline, Open at Login, Check and Uninstall moved into Settings.
+- Each stopped program says who made it in plain words ("Unknown maker:
+  stays blocked") and how often it tried.
+- The first week is blue and says "Learning", not green: nothing is
+  blocked yet, so it must not look like protection.
+- "Today's report" is one button. The report is a page now: the day and
+  what it comes to, three numbers, then cards for what to check, what was
+  blocked and what is good to know, with Today and Yesterday at the top.
+
 ### Found while recording the demo (2026-12-17)
 
 - **"Stopped recently" now updates each time the menu opens.** It loaded

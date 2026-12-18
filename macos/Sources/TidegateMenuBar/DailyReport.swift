@@ -122,6 +122,12 @@ final class DailyReports: NSObject, ObservableObject, UNUserNotificationCenterDe
         }
     }
 
+    /// "2026-12-17" for today (offset 0), yesterday (-1) and so on.
+    static func day(offset: Int, from now: Date = Date()) -> String {
+        let date = Calendar.current.date(byAdding: .day, value: offset, to: now) ?? now
+        return TrafficRecorder.dayName(date)
+    }
+
     /// Fetch, narrate and show one day now (the menu's buttons).
     func show(day: String) {
         load(day, showingFailure: true) { [weak self] delivered in
@@ -216,66 +222,204 @@ final class DailyReports: NSObject, ObservableObject, UNUserNotificationCenterDe
     }
 }
 
+/// The report as a page: what it comes to, a few numbers, then cards in
+/// the order a person should read them. Every sentence is AuditReport's,
+/// so this window and the copied text cannot say different things.
 struct ReportView: View {
     @EnvironmentObject private var reports: DailyReports
     @State private var technical = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        Group {
             if let delivered = reports.latest {
-                HStack {
-                    Picker("Version", selection: $technical) {
-                        Text("Simple").tag(false)
-                        Text("Technical").tag(true)
+                VStack(spacing: 0) {
+                    ScrollView {
+                        page(delivered)
+                            .padding(24)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .pickerStyle(.segmented)
-                    .frame(width: 220)
-                    Spacer()
-                    Button("Copy") { copy(delivered) }
-                }
-                summary(technical ? delivered.technicalSummary : delivered.simpleSummary)
-                ScrollView {
-                    Text(text(delivered))
-                        .font(technical ? .system(.caption, design: .monospaced) : .body)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Divider()
+                    bottomBar(delivered)
                 }
             } else {
-                Text("No report loaded.")
+                Text("No report loaded.").padding()
             }
         }
-        .padding(16)
-        .frame(minWidth: 520, minHeight: 360)
+        .frame(minWidth: 560, minHeight: 420)
     }
 
-    private func text(_ delivered: DeliveredReport) -> String {
-        technical ? delivered.report.technicalText() : delivered.report.simpleText()
+    private func page(_ delivered: DeliveredReport) -> some View {
+        let report = delivered.report
+        return VStack(alignment: .leading, spacing: 18) {
+            header(report)
+            if technical {
+                summary(delivered.technicalSummary)
+                Text(report.technicalText())
+                    .font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled)
+            } else if report.recordedNothing {
+                Card(tint: .gray, symbol: "power", title: "Nothing to report") {
+                    Text("Tidegate was off this day.")
+                }
+            } else {
+                numbers(report)
+                toCheck(report)
+                Card(tint: .green, symbol: "shield.lefthalf.filled", title: "Blocked for you") {
+                    Text(report.blockedSentence)
+                }
+                if !report.goodToKnow.isEmpty {
+                    Card(tint: .blue, symbol: "info.circle", title: "Good to know") {
+                        ForEach(report.goodToKnow.prefix(3), id: \.self) { Text($0) }
+                    }
+                }
+                // Last: it retells the cards above, which are what count.
+                summary(delivered.simpleSummary)
+            }
+        }
+    }
+
+    private func header(_ report: AuditReport) -> some View {
+        let allClear = report.toCheck.isEmpty || report.recordedNothing
+        return HStack(alignment: .center, spacing: 14) {
+            Image(systemName: allClear ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 48, height: 48)
+                .background((allClear ? Color.green : .orange).gradient, in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(AuditReport.longDate(report.day)).font(.callout).foregroundStyle(.secondary)
+                Text(report.headline).font(.title2.weight(.semibold))
+            }
+            Spacer()
+            Picker("Day", selection: dayChoice(report)) {
+                Text("Yesterday").tag(-1)
+                Text("Today").tag(0)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 170)
+            .disabled(reports.loading)
+        }
+    }
+
+    /// Today (0) or yesterday (-1). An older day, opened from a
+    /// notification, matches neither, so neither is selected.
+    private func dayChoice(_ report: AuditReport) -> Binding<Int> {
+        Binding(
+            get: {
+                let shown = [0, -1].first { report.day == DailyReports.day(offset: $0) }
+                return shown ?? 1
+            },
+            set: { reports.show(day: DailyReports.day(offset: $0)) })
+    }
+
+    private func numbers(_ report: AuditReport) -> some View {
+        HStack(spacing: 10) {
+            Tile(value: AuditReport.duration(report.secondsOn), label: "Tidegate was on")
+            Tile(value: "\(report.percentClosed)%", label: "of that, closed to programs you weren't using")
+            Tile(value: "\(report.refusedOut)", label: report.refusedOut == 1 ? "connection stopped"
+                                                                             : "connections stopped")
+        }
     }
 
     @ViewBuilder
-    private func summary(_ narration: Narration) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Summary by Apple Intelligence, on this Mac").font(.caption.bold()).foregroundStyle(.secondary)
-            switch narration {
-            case .written(let paragraph):
-                Text(paragraph).textSelection(.enabled)
-                Text("Written by AI, which can make mistakes. The report below is what counts.")
-                    .font(.caption2).foregroundStyle(.secondary)
-            case .unavailable(let reason):
-                Text("No AI summary today: \(reason). The report below has everything.")
-                    .font(.caption).foregroundStyle(.secondary)
+    private func toCheck(_ report: AuditReport) -> some View {
+        let items = report.toCheck
+        if items.isEmpty {
+            Card(tint: .green, symbol: "checkmark.circle", title: "Nothing needs your attention") {
+                Text("No program did anything unusual.")
+            }
+        } else {
+            Card(tint: .orange, symbol: "exclamationmark.triangle", title: "Please check") {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    VStack(alignment: .leading, spacing: 3) {
+                        if let subject = item.subject {
+                            Text(subject).fontWeight(.semibold)
+                        }
+                        ForEach(item.facts, id: \.self) { Text($0).foregroundStyle(.secondary) }
+                    }
+                }
+                Text(AuditReport.checkAdvice).font(.callout).foregroundStyle(.secondary)
             }
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    /// The AI's paragraph, marked as the AI's. Without one, a single line.
+    @ViewBuilder
+    private func summary(_ narration: Narration) -> some View {
+        switch narration {
+        case .written(let paragraph):
+            Card(tint: .purple, symbol: "sparkles", title: "Summary by Apple Intelligence, on this Mac") {
+                Text(paragraph)
+                Text("Written by AI, which can make mistakes. The rest of this report is what counts.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        case .unavailable(let reason):
+            Label("No AI summary today: \(reason).", systemImage: "sparkles")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func bottomBar(_ delivered: DeliveredReport) -> some View {
+        HStack {
+            Toggle("Technical version", isOn: $technical)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+            Spacer()
+            if reports.loading { ProgressView().controlSize(.small) }
+            Button("Copy") { copy(delivered) }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
     }
 
     private func copy(_ delivered: DeliveredReport) {
         let narration = technical ? delivered.technicalSummary : delivered.simpleSummary
-        var text = self.text(delivered)
+        var text = technical ? delivered.report.technicalText() : delivered.report.simpleText()
         if case .written(let paragraph) = narration { text = "AI summary: \(paragraph)\n\n" + text }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+    }
+}
+
+/// A titled, tinted section of the report.
+private struct Card<Content: View>: View {
+    let tint: Color
+    let symbol: String
+    let title: String
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(title, systemImage: symbol)
+                .font(.headline)
+                .foregroundStyle(tint)
+            content
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(tint.opacity(0.2)))
+    }
+}
+
+/// One number and what it counts.
+private struct Tile: View {
+    let value: String
+    let label: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(value).font(.title3.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+            Text(label).font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: 72, alignment: .topLeading)
+        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
     }
 }

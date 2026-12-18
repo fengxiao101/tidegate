@@ -543,7 +543,7 @@ extension AuditReport {
     /// For the notification: deterministic, never the AI's words.
     /// Nothing recorded at all. Time on alone is not enough: a day with
     /// findings but no time counted (the clock, a crash) must still show them.
-    var recordedNothing: Bool { secondsOn == 0 && findings.isEmpty && connectionsOut == 0 && refusedIn == 0 }
+    public var recordedNothing: Bool { secondsOn == 0 && findings.isEmpty && connectionsOut == 0 && refusedIn == 0 }
 
     /// For the notification: computed, never the AI's words.
     public var headline: String {
@@ -607,8 +607,7 @@ extension AuditReport {
                     lines += item.facts.map { "• \($0)" }
                 }
             }
-            lines += ["", "If you don't recognise something above, ask someone you trust to look at "
-                      + "your Mac. If you do recognise it, you can ignore this."]
+            lines += ["", Self.checkAdvice]
         }
 
         lines += ["", "Blocked for you:", "• " + blockedSentence]
@@ -620,16 +619,20 @@ extension AuditReport {
         return lines.joined(separator: "\n") + "\n"
     }
 
+    /// What to do about "Please check", said once for every way it is shown.
+    public static let checkAdvice = "If you don't recognise something above, ask someone you trust "
+        + "to look at your Mac. If you do recognise it, you can ignore this."
+
     /// The everyday lines of the findings for information, each once: two
     /// can read the same, as "curl" run by you and by a background job did
     /// (docs/09 A13).
-    private var goodToKnow: [String] {
+    public var goodToKnow: [String] {
         var seen = Set<String>()
         return forInformation.compactMap(\.everyday).filter { seen.insert($0).inserted }
     }
 
     /// What Tidegate turned away from outside, in one sentence.
-    private var blockedSentence: String {
+    public var blockedSentence: String {
         let scanned = worthALook.contains { $0.rule == "port-scan" }
         if scanned {
             return "Someone on the internet tried to get into your Mac (\(Rules.plural(refusedIn, "try", "tries"))). "
@@ -728,7 +731,8 @@ extension AuditReport {
         """
     }
 
-    static func longDate(_ day: String, locale: Locale, calendar: Calendar) -> String {
+    public static func longDate(_ day: String, locale: Locale = .current,
+                                calendar: Calendar = .current) -> String {
         guard let date = TrafficRecorder.date(of: day, calendar: calendar) else { return day }
         let formatter = DateFormatter()
         formatter.locale = locale
@@ -738,7 +742,7 @@ extension AuditReport {
         return formatter.string(from: date)
     }
 
-    static func duration(_ seconds: Double) -> String {
+    public static func duration(_ seconds: Double) -> String {
         let minutes = Int((seconds / 60).rounded())
         let hours = minutes / 60, rest = minutes % 60
         let hourText = Rules.plural(hours, "hour", "hours")
