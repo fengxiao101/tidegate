@@ -78,11 +78,11 @@ public struct LockStore {
         let sentinel = path + ".lock"
         let descriptor = open(sentinel, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
         guard descriptor >= 0 else {
-            throw LockError("cannot open \(sentinel): \(String(cString: strerror(errno)))")
+            throw LockError("cannot open \(sentinel): \(errnoText())")
         }
         defer { close(descriptor) }
         guard flock(descriptor, LOCK_EX) == 0 else {
-            throw LockError("cannot lock \(sentinel): \(String(cString: strerror(errno)))")
+            throw LockError("cannot lock \(sentinel): \(errnoText())")
         }
         // A damaged file starts the transaction from idle instead of blocking every
         // unlock action — the emergency included — until root deletes it, which

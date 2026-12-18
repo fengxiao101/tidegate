@@ -114,11 +114,8 @@ public struct KnownApps: Codable, Equatable, Sendable {
     public init(families: Set<String> = []) { self.families = families }
 
     public static func load(from path: String = InstallPaths.knownApps) -> KnownApps {
-        guard let data = FileManager.default.contents(atPath: path),
-              let known = try? JSONDecoder().decode(KnownApps.self, from: data) else {
-            return KnownApps()   // forgetting is safe: an app is learned again when used
-        }
-        return known
+        // Forgetting is safe: an app is learned again when used.
+        AtomicFile.readJSON(KnownApps.self, from: path) ?? KnownApps()
     }
 
     public func save(to path: String = InstallPaths.knownApps) throws {

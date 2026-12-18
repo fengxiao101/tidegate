@@ -121,6 +121,17 @@ public enum PfRuleset {
         ]
     }
 
+    /// The header, then `note`: why this mode, when the schedule alone does
+    /// not say (an `allow` the commitment layer chose looks like no block).
+    private static func header(_ intent: String, note: String?) -> [String] {
+        header(intent) + (note.map { ["#", "# \($0)"] } ?? [])
+    }
+
+    /// Each rail with its reason above it, so the file explains itself.
+    private static var safetyRailLines: [String] {
+        safetyRails.flatMap { ["# \($0.why)", $0.rule] }
+    }
+
     /// Rules for `mode`. Pure: no clock, no filesystem, no pfctl, so it is
     /// safe to call for a dry run or a preview.
     /// `note` explains a mode that the schedule alone does not. An `allow`
@@ -128,9 +139,8 @@ public enum PfRuleset {
     /// the commitment layer's doing, the file has to say so — somebody reading
     /// /etc/pf.anchors/tidegate deserves to know why nothing is blocked.
     public static func build(policy: Policy, mode: Mode, note: String? = nil) -> String {
-        let extra = note.map { ["#", "# \($0)"] } ?? []
         func header(_ intent: String) -> [String] {
-            PfRuleset.header(intent) + extra
+            PfRuleset.header(intent, note: note)
         }
         switch mode {
         case .allow:
@@ -165,7 +175,7 @@ public enum PfRuleset {
             // insert at runtime — would quietly let the packet out.
             return render(
                 header("Mode: block_all — every outbound packet except the rails below.")
-                + safetyRails.flatMap { ["# \($0.why)", $0.rule] }
+                + safetyRailLines
                 + exemptionRules(policy)
                 + [
                     "# Final: nothing after this, here or in any later anchor,",
@@ -195,10 +205,13 @@ public enum PfRuleset {
     /// What a trusted network opens: private ranges, link-local, and the
     /// multicast and broadcast addresses that discovery uses (AirPlay,
     /// printers, SSDP), which break while away or in Strict without them.
-    public static let privateRanges = [
-        "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16",
-        "224.0.0.0/4", "255.255.255.255", "fc00::/7", "fe80::/10", "ff00::/8",
+    public static let privateRanges = rfc1918 + [
+        "169.254.0.0/16", "224.0.0.0/4", "255.255.255.255", "fc00::/7", "fe80::/10", "ff00::/8",
     ]
+    /// The IPv4 private networks (RFC 1918), the core every local-network
+    /// list here starts from. (dhcpServers spells them out: its line is a
+    /// mutation anchor.)
+    static let rfc1918 = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
     /// Where a DHCP server may be: private ranges and carrier-grade NAT,
     /// plus the one this network's lease named (`dhcpTable`).
     static let dhcpServers = "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, <\(dhcpTable)>"
@@ -366,20 +379,15 @@ public enum PfRuleset {
     /// uses it only when it is adding a block, never in place of a scheduled
     /// or locked block_all decision.
     public static func buildQuickPause(policy: Policy, note: String? = nil) -> String {
-        let extra = note.map { ["#", "# \($0)"] } ?? []
         let localNetworks = ["# Private and local networks stay available during a quick pause."]
-            + [
-                "inet from any to 10.0.0.0/8",
-                "inet from any to 172.16.0.0/12",
-                "inet from any to 192.168.0.0/16",
+            + (rfc1918.map { "inet from any to \($0)" } + [
                 "inet from any to 224.0.0.0/24",
                 "inet6 from any to fc00::/7",
                 "inet6 from any to ff02::/16",
-            ].map(alwaysPass)
+            ]).map(alwaysPass)
         return render(
-            header("Mode: quick pause — public internet blocked; local network available.")
-            + extra
-            + safetyRails.flatMap { ["# \($0.why)", $0.rule] }
+            header("Mode: quick pause — public internet blocked; local network available.", note: note)
+            + safetyRailLines
             + localNetworks
             + exemptionRules(policy)
             + [

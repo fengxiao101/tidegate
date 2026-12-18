@@ -6,6 +6,21 @@ will be listed here.
 
 ## Unreleased
 
+### Checks that pass for the right reason, and less repeated code (2026-12-18)
+
+- The box's install proof no longer fails on a slow CI machine: every
+  check that slept a fixed time now waits for what it checks, with a
+  deadline, and a failure prints the service's own log.
+- VoiceOver reads the menu bar icon with the card's words ("Protected",
+  "Learning"), not an older wording that had drifted from them.
+- `--show-state` drew Strict and the watch week without them; it now
+  draws the same picture as `--snapshot`.
+- Code that each layer repeated now has one definition: the box
+  installer's and uninstaller's platform and service commands, the
+  Python's path flags, lock summary and test helpers, and the Mac's
+  address handling, JSON files, alerts, windows and test fixtures.
+  Generated rulesets, blocklists and reports are byte-identical.
+
 ### A simpler, clearer menu and report (2026-12-18)
 
 - The menu opens on one card: the state in a word ("Protected", "Off",

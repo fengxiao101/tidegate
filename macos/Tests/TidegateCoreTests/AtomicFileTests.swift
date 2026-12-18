@@ -4,10 +4,7 @@ import XCTest
 
 final class AtomicFileTests: XCTestCase {
     func testAStaleTemporaryFromACrashDoesNotBlockLaterWrites() throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("tidegate-atomic-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = try temporaryDirectory()
         let target = directory.appendingPathComponent("status.json").path
 
         // What a crash between open and rename used to leave behind, under the

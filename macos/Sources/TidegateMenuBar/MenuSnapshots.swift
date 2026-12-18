@@ -75,15 +75,7 @@ enum MenuSnapshots {
         try? FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: true)
         for (name, state) in states {
-            let watching = name == "2e-on-watching"
-            let model = MenuBarModel(
-                showing: state, strict: name == "2d-on-strict",
-                watchUntil: watching ? Date().addingTimeInterval(5 * 86400) : nil,
-                stopped: watching || name == "2f-on-stopped" ? sampleStopped(wouldHave: watching) : []
-            )
-            let view = TidegateMenu()
-                .environmentObject(model)
-                .environmentObject(model.reports)
+            let view = model(named: name, showing: state).menu
                 .background(Color(nsColor: .windowBackgroundColor))
             save(view, as: name, in: directory)
         }
@@ -102,6 +94,18 @@ enum MenuSnapshots {
         save(CheckView(checks: sampleChecks(), checkedAt: Date()).frame(width: 460)
                 .background(Color(nsColor: .windowBackgroundColor)),
              as: "10-check", in: directory)
+    }
+
+    /// What each named picture shows beyond its state. One definition, so
+    /// --show-state draws the same picture as --snapshot.
+    @MainActor
+    private static func model(named name: String, showing state: MenuState) -> MenuBarModel {
+        let watching = name == "2e-on-watching"
+        return MenuBarModel(
+            showing: state, strict: name == "2d-on-strict",
+            watchUntil: watching ? Date().addingTimeInterval(5 * 86400) : nil,
+            stopped: watching || name == "2f-on-stopped" ? sampleStopped(wouldHave: watching) : []
+        )
     }
 
     /// The model's own words, waited for: snapshots are drawn synchronously.
@@ -140,8 +144,7 @@ enum MenuSnapshots {
         }
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
-        let model = MenuBarModel(showing: state, stopped: name == "2f-on-stopped" ? sampleStopped(wouldHave: false) : [])
-        let host = NSHostingView(rootView: TidegateMenu().environmentObject(model).environmentObject(model.reports))
+        let host = NSHostingView(rootView: model(named: name, showing: state).menu)
         host.frame = NSRect(origin: .zero, size: host.fittingSize)
         let window = NSWindow(contentRect: host.frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "Tidegate menu: \(name)"

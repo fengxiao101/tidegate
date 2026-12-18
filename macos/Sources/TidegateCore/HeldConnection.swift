@@ -77,14 +77,14 @@ public final class HeldConnection {
             // same as blocked.
             return errno == EPIPE || errno == ECONNRESET
                 ? .closed
-                : .failed("send failed: \(String(cString: strerror(errno)))")
+                : .failed("send failed: \(errnoText())")
         }
 
         var descriptors = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
         let ready = poll(&descriptors, 1, Int32(timeout * 1000))
         if ready == 0 { return .silent }
         guard ready == 1 else {
-            return .failed("poll failed: \(String(cString: strerror(errno)))")
+            return .failed("poll failed: \(errnoText())")
         }
 
         var buffer = [UInt8](repeating: 0, count: 1024)
@@ -93,7 +93,7 @@ public final class HeldConnection {
         if read == 0 { return .closed }
         return errno == ECONNRESET
             ? .closed
-            : .failed("recv failed: \(String(cString: strerror(errno)))")
+            : .failed("recv failed: \(errnoText())")
     }
 
     public func close() {

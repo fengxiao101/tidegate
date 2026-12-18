@@ -144,6 +144,11 @@ private struct StatusCard: View {
 }
 
 extension MenuBarModel {
+    /// The menu with the objects it reads, for the app and the snapshots.
+    var menu: some View {
+        TidegateMenu().environmentObject(self).environmentObject(reports)
+    }
+
     /// Blue while watching: green would claim a protection not given yet.
     var tint: Color {
         if state.isProtected, watchUntil != nil { return .blue }
@@ -290,7 +295,7 @@ private struct StoppedRow: View {
     }
 
     private var tries: String {
-        let times = program.count == 1 ? "Tried once" : "Tried \(program.count) times"
+        let times = "Tried \(Wording.times(program.count))"
         return "\(times), last at \(program.last.formatted(date: .omitted, time: .shortened))"
     }
 
@@ -418,10 +423,7 @@ private struct SettingsMenu: View {
             if model.state == .available || model.state.isProtected {
                 Menu("Go Offline") {
                     ForEach(DurationChoice.allCases) { choice in
-                        Button(choice.label) {
-                            model.duration = choice
-                            model.pause()
-                        }
+                        Button(choice.label) { model.pause(for: choice) }
                     }
                 }
             }
@@ -537,7 +539,42 @@ private struct WideButton: View {
     }
 }
 
+// MARK: - How each state looks
+
 extension MenuState {
+    /// Shape as well as color, so the state reads without color vision.
+    var symbolName: String {
+        switch self {
+        case .needsSetup: "network.badge.shield.half.filled"
+        case .available: "network"
+        case .pausing, .resuming: "arrow.triangle.2.circlepath"
+        case .quickPause: "pause.circle.fill"
+        case .scheduledOrLocked: "lock.fill"
+        case .protected: "checkmark.shield.fill"
+        case .notResponding, .problem: "exclamationmark.triangle.fill"
+        }
+    }
+
+    /// Not while anything is blocked: the uninstaller would refuse anyway
+    /// (it is gated), and Resume is the right door for a quick pause.
+    var canUninstall: Bool {
+        switch self {
+        // The gate is not a commitment: Uninstall works while it is on.
+        case .available, .notResponding, .problem, .protected: true
+        case .needsSetup, .pausing, .resuming, .quickPause, .scheduledOrLocked: false
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .quickPause: .blue
+        case .scheduledOrLocked: .orange
+        case .protected: .green
+        case .notResponding, .problem: .red
+        case .needsSetup, .available, .pausing, .resuming: .gray
+        }
+    }
+
     var isProtected: Bool {
         if case .protected = self { return true }
         return false

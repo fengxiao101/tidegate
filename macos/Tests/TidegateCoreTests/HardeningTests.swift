@@ -64,12 +64,10 @@ final class FileTrustPathTests: XCTestCase {
     }
 
     func testAFileWeOwnIsNotTrusted() throws {
-        let file = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("trust.\(UUID().uuidString)")
+        let file = try temporaryDirectory().appendingPathComponent("trust")
         try "x".write(to: file, atomically: true, encoding: .utf8)
-        defer { try? FileManager.default.removeItem(at: file) }
         let problems = FileTrust.problems(with: file.path)
-        // NSTemporaryDirectory is the per-user /var/folders/... directory, so
+        // The temporary directory is the per-user /var/folders/... one, so
         // its parents are ours too and are reported as well. That is the
         // point: the file is only as safe as the path to it.
         XCTAssertTrue(problems.contains { $0.path == file.path.standardizingSymlinks })
@@ -79,12 +77,9 @@ final class FileTrustPathTests: XCTestCase {
     func testTheDirectoriesAboveAreCheckedToo() throws {
         // Whoever can write the directory can replace the file inside it, so
         // checking only the file would miss the easier attack.
-        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("trustdir.\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let directory = try temporaryDirectory()
         let file = directory.appendingPathComponent("policy.json")
         try "{}".write(to: file, atomically: true, encoding: .utf8)
-        defer { try? FileManager.default.removeItem(at: directory) }
 
         let paths = FileTrust.problems(with: file.path).map(\.path)
         XCTAssertTrue(paths.contains(file.path))
@@ -98,8 +93,7 @@ final class FileTrustPathTests: XCTestCase {
             FileTrust.problems(with: "/etc/tidegate-does-not-exist").map(\.description), [],
             "nobody but root can plant a file under /etc"
         )
-        let plantable = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("missing.\(UUID().uuidString)")
+        let plantable = try temporaryDirectory().appendingPathComponent("missing")
         let problems = FileTrust.problems(with: plantable.path)
         XCTAssertFalse(problems.isEmpty, "a missing file in a directory we own is a hole")
         XCTAssertFalse(
@@ -110,18 +104,16 @@ final class FileTrustPathTests: XCTestCase {
 }
 
 private extension String {
-    /// /var -> /private/var, so a path built from NSTemporaryDirectory can be
+    /// /var -> /private/var, so a path in the temporary directory can be
     /// compared with one FileTrust has resolved.
     var standardizingSymlinks: String { (self as NSString).resolvingSymlinksInPath }
 }
 
 final class TrialExpiryTests: XCTestCase {
     private func write(_ contents: String) throws -> String {
-        let url = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("trial.\(UUID().uuidString)")
-        try contents.write(to: url, atomically: true, encoding: .utf8)
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
-        return url.path
+        let path = try temporaryPath("trial")
+        try contents.write(toFile: path, atomically: true, encoding: .utf8)
+        return path
     }
 
     func testNoFileMeansNothingIsArmed() {

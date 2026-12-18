@@ -103,20 +103,19 @@ public enum Diagnostics {
         let title = "Background service"
         if let error = inputs.statusError {
             return DiagnosticCheck(result: .problem, title: title,
-                                   detail: "Its report cannot be read (\(error)). Restart the Mac; if this stays, "
-                                    + "set Tidegate up again.")
+                                   detail: "Its report cannot be read (\(error)). " + restartAdvice)
         }
         guard let status = inputs.status else {
             return DiagnosticCheck(result: .problem, title: title,
-                                   detail: "It has never checked in. Restart the Mac; if this stays, set Tidegate up again.")
+                                   detail: "It has never checked in. " + restartAdvice)
         }
         let age = inputs.now.timeIntervalSince(status.updatedAt)
         // A report from the future means the clock moved: not proof of life.
         guard age <= MenuState.staleAfter, age >= -MenuState.staleAfter else {
             let minutes = max(1, Int(abs(age) / 60))
             return DiagnosticCheck(result: .problem, title: title,
-                                   detail: "It has not checked in for \(minutes) minute\(minutes == 1 ? "" : "s"). "
-                                    + "Restart the Mac; if this stays, set Tidegate up again.")
+                                   detail: "It has not checked in for \(Wording.plural(minutes, "minute", "minutes")). "
+                                    + restartAdvice)
         }
         return DiagnosticCheck(result: .good, title: title,
                                detail: "It is running and checked in \(max(0, Int(age))) seconds ago.")

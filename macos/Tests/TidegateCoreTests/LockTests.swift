@@ -11,15 +11,7 @@ final class LockStoreTests: XCTestCase {
     private var directory: URL!
 
     override func setUpWithError() throws {
-        directory = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("lock-tests-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(
-            at: directory, withIntermediateDirectories: true
-        )
-    }
-
-    override func tearDownWithError() throws {
-        try? FileManager.default.removeItem(at: directory)
+        directory = try temporaryDirectory()
     }
 
     private func store() -> LockStore {
@@ -220,8 +212,8 @@ final class LedgerTests: XCTestCase {
     private var path: String!
 
     override func setUpWithError() throws {
-        path = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("ledger-\(UUID().uuidString)/audit.jsonl").path
+        // In a directory that does not exist yet: the ledger makes its own.
+        path = try temporaryPath("ledger/audit.jsonl")
     }
 
     func testOneCorruptByteLosesOneLineNotTheWholeCount() throws {
@@ -291,15 +283,7 @@ final class AgentDecisionTests: XCTestCase {
     private var directory: URL!
 
     override func setUpWithError() throws {
-        directory = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("decision-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(
-            at: directory, withIntermediateDirectories: true
-        )
-    }
-
-    override func tearDownWithError() throws {
-        try? FileManager.default.removeItem(at: directory)
+        directory = try temporaryDirectory()
     }
 
     /// A policy that blocks this client all day, so any `allow` can only have

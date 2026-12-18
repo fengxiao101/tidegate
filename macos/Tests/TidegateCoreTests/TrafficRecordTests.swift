@@ -13,11 +13,7 @@ final class TrafficRecordTests: XCTestCase {
     }()
 
     override func setUpWithError() throws {
-        directory = NSTemporaryDirectory() + "traffic-\(UUID().uuidString)"
-    }
-
-    override func tearDown() {
-        try? FileManager.default.removeItem(atPath: directory)
+        directory = try temporaryPath("traffic")
     }
 
     private func at(_ day: Int, _ hour: Int, _ minute: Int = 0, _ second: Int = 0) -> Date {

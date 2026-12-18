@@ -5,13 +5,7 @@ final class GateSettingsTests: XCTestCase {
     private var directory: URL!
 
     override func setUpWithError() throws {
-        directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("tidegate-gate-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    }
-
-    override func tearDownWithError() throws {
-        try? FileManager.default.removeItem(at: directory)
+        directory = try temporaryDirectory()
     }
 
     func testRoundTrip() throws {
@@ -189,8 +183,7 @@ extension GateSettingsTests {
     }
 
     func testADamagedFileDoesNotWatch() throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("gate-\(UUID()).json").path
-        defer { try? FileManager.default.removeItem(atPath: file) }
+        let file = try temporaryPath("gate.json")
         try "{ damaged".write(toFile: file, atomically: true, encoding: .utf8)
         let settings = GateSettings.load(from: file)
         XCTAssertFalse(settings.watching(at: Date()), "damage must not open the gate for a week")

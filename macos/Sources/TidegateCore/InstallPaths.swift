@@ -23,11 +23,18 @@ public enum InstallPaths {
     /// is undone within seconds. Every message that advises a recovery uses
     /// this; some once said just "pfctl -F", which the jobs promptly undid.
     public static var recovery: String {
-        "sudo launchctl bootout system/\(watchdogLabel); "
-            + "sudo launchctl bootout system/\(label); "
+        "sudo launchctl bootout \(launchdTarget(watchdogLabel)); "
+            + "sudo launchctl bootout \(launchdTarget(label)); "
             + "sudo pfctl -a \(PfRuleset.anchor) -F rules"
     }
     public static let pfConf = "/etc/pf.conf"
+
+    /// launchd's name for one of our jobs, as launchctl takes it: they all
+    /// live in the system domain, because they run as root.
+    public static func launchdTarget(_ label: String) -> String { "system/\(label)" }
+
+    /// Restarts the daemon, which reads its pin and settings only at start.
+    public static var restartDaemon: String { "sudo launchctl kickstart -k \(launchdTarget(label))" }
 
     public static let plist = "/Library/LaunchDaemons/tidegate.daemon.plist"
     public static let label = "tidegate.daemon"

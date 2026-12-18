@@ -173,16 +173,16 @@ public enum BlockedAttempts {
             guard fragmentOffset == 0 else { return nil }
             proto = packet[9]
             transportStart = headerLength
-            source = format(Array(packet[12..<16]), family: AF_INET)
-            destination = format(Array(packet[16..<20]), family: AF_INET)
+            source = format(Array(packet[12..<16]))
+            destination = format(Array(packet[16..<20]))
         } else if version == 6 {
             guard packet.count >= 44 else { return nil }
             // Next header straight after the fixed header; extension headers
             // on a connection's first packet are rare and are skipped.
             proto = packet[6]
             transportStart = 40
-            source = format(Array(packet[8..<24]), family: AF_INET6)
-            destination = format(Array(packet[24..<40]), family: AF_INET6)
+            source = format(Array(packet[8..<24]))
+            destination = format(Array(packet[24..<40]))
         } else {
             return nil
         }
@@ -250,7 +250,7 @@ public enum BlockedAttempts {
         defer { close(fd) }
         var size: UInt32 = 0
         guard ioctl(fd, bufferLength, &size) == 0, size > 0 else {
-            throw PfctlError("BPF would not say its buffer size: \(String(cString: strerror(errno)))")
+            throw PfctlError("BPF would not say its buffer size: \(errnoText())")
         }
         var buffer = [UInt8](repeating: 0, count: Int(size))
         var droppedSoFar: UInt32 = 0
@@ -258,7 +258,7 @@ public enum BlockedAttempts {
             let count = read(fd, &buffer, buffer.count)
             if count < 0 {
                 if errno == EINTR { continue }
-                throw PfctlError("reading \(interface) failed: \(String(cString: strerror(errno)))")
+                throw PfctlError("reading \(interface) failed: \(errnoText())")
             }
             for bytes in records(in: Array(buffer.prefix(count))) {
                 if let record = record(fromPflog: bytes) { handle(record) }
@@ -286,7 +286,7 @@ public enum BlockedAttempts {
             var length = wantedBufferBytes
             _ = ioctl(fd, setBufferLength, &length)
             guard ioctl(fd, setInterface, &request) == 0, ioctl(fd, immediate, &on) == 0 else {
-                let reason = String(cString: strerror(errno))
+                let reason = errnoText()
                 close(fd)
                 throw PfctlError("cannot read \(interface): \(reason) (is it created, and are we root?)")
             }
@@ -313,10 +313,8 @@ public enum BlockedAttempts {
         return UInt16(bytes[at]) << 8 | UInt16(bytes[at + 1])
     }
 
-    private static func format(_ address: [UInt8], family: Int32) -> String {
-        var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
-        var raw = address
-        guard inet_ntop(family, &raw, &buffer, socklen_t(buffer.count)) != nil else { return "" }
-        return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    /// "" if the bytes are not an address.
+    private static func format(_ address: [UInt8]) -> String {
+        Address.text(address) ?? ""
     }
 }

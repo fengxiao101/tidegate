@@ -112,9 +112,7 @@ final class ControlTests: XCTestCase {
     func testAProgramSignedAsNoneMeetsNothingWhenNoAppIsPinned() throws {
         // The old "impossible" requirement was met by any ad-hoc program
         // signed with identifier "none" (found in review, 2026-12-15).
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("none-\(UUID())")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = try temporaryDirectory()
         let program = directory.appendingPathComponent("evil")
         try FileManager.default.copyItem(atPath: "/usr/bin/true", toPath: program.path)
         let sign = Process()
@@ -159,9 +157,8 @@ final class ControlTests: XCTestCase {
     }
 
     func testABadPinFileRefusesEveryoneRatherThanCrash() throws {
-        let path = FileManager.default.temporaryDirectory.appendingPathComponent("pin-\(UUID())").path
+        let path = try temporaryPath("pin")
         try "this is not a requirement ((".write(toFile: path, atomically: true, encoding: .utf8)
-        defer { try? FileManager.default.removeItem(atPath: path) }
         XCTAssertNil(ControlChannel.pinnedRequirement(path: path))
     }
 }
@@ -187,15 +184,12 @@ final class ControlHandlerTests: XCTestCase {
     private let wakes = Counter()
 
     override func setUpWithError() throws {
-        directory = FileManager.default.temporaryDirectory.appendingPathComponent("handler-\(UUID())")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        directory = try temporaryDirectory()
         paths.gateSettings = directory.appendingPathComponent("gate.json").path
         paths.quickPause = directory.appendingPathComponent("pause.json").path
         paths.knownApps = directory.appendingPathComponent("known.json").path
         paths.stoppedPrograms = directory.appendingPathComponent("stopped.json").path
     }
-
-    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: directory) }
 
     private func handler(signers: [pid_t: Signer] = [:], idle: Double? = 0,
                          caller: Caller = Caller(atScreen: true, isAdministrator: true)) -> ControlHandler {
@@ -362,7 +356,7 @@ final class PinTests: XCTestCase {
     /// A minimal bundle, ad-hoc signed the way build-app.sh signs ours.
     /// `before` adds files before signing.
     private func signedBundle(before: (URL) throws -> Void = { _ in }) throws -> URL {
-        let app = FileManager.default.temporaryDirectory.appendingPathComponent("Pin-\(UUID()).app")
+        let app = try temporaryDirectory().appendingPathComponent("Pin.app")
         let macOS = app.appendingPathComponent("Contents/MacOS")
         try FileManager.default.createDirectory(at: macOS, withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"),
@@ -401,10 +395,10 @@ final class PinTests: XCTestCase {
     }
 
     private func runSetup(_ app: URL, requirement: String) throws -> (status: Int32, out: String, err: String) {
-        let marker = FileManager.default.temporaryDirectory.appendingPathComponent("bash-env-\(UUID())")
-        let poison = FileManager.default.temporaryDirectory.appendingPathComponent("poison-\(UUID()).sh")
+        let scratch = try temporaryDirectory()
+        let marker = scratch.appendingPathComponent("bash-env")
+        let poison = scratch.appendingPathComponent("poison.sh")
         try "touch '\(marker.path)'\n".write(to: poison, atomically: true, encoding: .utf8)
-        defer { try? FileManager.default.removeItem(at: poison) }
         let argv = AdminCommand.setUp(bundle: app.path, requirement: requirement)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: argv[0])
@@ -424,7 +418,6 @@ final class PinTests: XCTestCase {
 
     func testSetupRunsAVerifiedCopyWithACleanEnvironment() throws {
         let app = try setupBundle()
-        defer { try? FileManager.default.removeItem(at: app) }
         let requirement = try CodeIdentity.designatedRequirement(ofBundle: app.path)
         let result = try runSetup(app, requirement: requirement)
         XCTAssertEqual(result.status, 0, result.err)
@@ -435,7 +428,6 @@ final class PinTests: XCTestCase {
 
     func testSetupRefusesABundleChangedSinceTheAppOpened() throws {
         let app = try setupBundle()
-        defer { try? FileManager.default.removeItem(at: app) }
         let requirement = try CodeIdentity.designatedRequirement(ofBundle: app.path)
         // Malware edits the script while the password prompt is up.
         let script = app.appendingPathComponent("Contents/Resources/ops/app-setup.sh")
@@ -448,7 +440,6 @@ final class PinTests: XCTestCase {
 
     func testPairingChecksTheBundleAgainstTheRunningAppsRequirement() throws {
         let app = try signedBundle()
-        defer { try? FileManager.default.removeItem(at: app) }
         let requirement = try CodeIdentity.designatedRequirement(ofBundle: app.path)
         XCTAssertNoThrow(try CodeIdentity.bundle(app.path, meets: requirement))
         XCTAssertThrowsError(try CodeIdentity.bundle(app.path, meets: #"cdhash H"0000000000000000000000000000000000000000""#),
@@ -457,13 +448,11 @@ final class PinTests: XCTestCase {
 
     func testAnAdHocAppPinsToItsExactCodeHash() throws {
         let app = try signedBundle()
-        defer { try? FileManager.default.removeItem(at: app) }
         XCTAssertTrue(try CodeIdentity.designatedRequirement(ofBundle: app.path).hasPrefix("cdhash H\""))
     }
 
     func testAModifiedBundleIsRefused() throws {
         let app = try signedBundle()
-        defer { try? FileManager.default.removeItem(at: app) }
         let plist = app.appendingPathComponent("Contents/Info.plist")
         var data = try Data(contentsOf: plist)
         data.append(contentsOf: Array("<!-- changed -->".utf8))

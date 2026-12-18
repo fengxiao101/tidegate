@@ -37,24 +37,12 @@ enum LoginItem {
 
 @MainActor
 final class CheckWindow {
-    private var window: NSWindow?
+    private let window = AppWindow(title: "Check Tidegate", size: NSSize(width: 460, height: 420),
+                                   style: [.titled, .closable, .resizable])
 
+    /// Replaced on every show: each opening is a new check.
     func show(_ checks: [DiagnosticCheck]) {
-        let view = CheckView(checks: checks, checkedAt: Date())
-        if let window {
-            window.contentView = NSHostingView(rootView: view)
-        } else {
-            let created = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 420),
-                                   styleMask: [.titled, .closable, .resizable],
-                                   backing: .buffered, defer: false)
-            created.title = "Check Tidegate"
-            created.isReleasedWhenClosed = false
-            created.contentView = NSHostingView(rootView: view)
-            created.center()
-            window = created
-        }
-        NSApp.activate()
-        window?.makeKeyAndOrderFront(nil)
+        window.show(CheckView(checks: checks, checkedAt: Date()), replacingContent: true)
     }
 }
 
@@ -76,10 +64,7 @@ struct CheckView: View {
                 Text("Checked \(checkedAt.formatted(date: .omitted, time: .standard))")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button("Copy") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(Diagnostics.text(checks, at: checkedAt), forType: .string)
-                }
+                Button("Copy") { Clipboard.copy(Diagnostics.text(checks, at: checkedAt)) }
                 .help("Copy this list, to send to someone helping you")
             }
         }

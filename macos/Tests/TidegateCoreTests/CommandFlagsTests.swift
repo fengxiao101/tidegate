@@ -66,10 +66,7 @@ final class CommittedChangesUseTheInstalledPolicyTests: XCTestCase {
     }
 
     func testASymlinkToTheInstalledLockIsTheInstalledLock() throws {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
+        let dir = try temporaryDirectory()
         let link = dir.appendingPathComponent("lock.json")
         try FileManager.default.createSymbolicLink(
             atPath: link.path, withDestinationPath: InstallPaths.lockState)
@@ -127,8 +124,7 @@ final class TheInstalledClientTests: XCTestCase {
     }
 
     func testTheInstalledClientIsReadFromTheDaemonsPlist() throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: file) }
+        let file = try temporaryDirectory().appendingPathComponent("daemon.plist")
         let plist: [String: Any] = ["ProgramArguments": ["/x", "run", "--client", "laptop", "--commit"]]
         try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: file)
         XCTAssertEqual(InstallPaths.installedClient(plist: file.path), "laptop")

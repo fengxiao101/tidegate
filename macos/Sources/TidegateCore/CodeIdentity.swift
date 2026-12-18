@@ -26,21 +26,15 @@ public enum CodeIdentity {
     /// in it changed since it was signed. For an ad-hoc app this is its exact
     /// code hash; for a Developer ID app, its identifier and team.
     public static func designatedRequirement(ofBundle path: String) throws -> String {
-        var code: SecStaticCode?
-        guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &code) == errSecSuccess,
-              let code else { throw PfctlError("\(path) is not a signed bundle") }
-        let strict = SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckAllArchitectures | kSecCSCheckNestedCode)
+        let code = try staticCode(atPath: path)
         let validity = SecStaticCodeCheckValidity(code, strict, nil)
         guard validity == errSecSuccess else {
             throw PfctlError("\(path) fails its signature check (\(validity)): modified since it was signed?")
         }
-        var requirement: SecRequirement?
-        var text: CFString?
-        guard SecCodeCopyDesignatedRequirement(code, [], &requirement) == errSecSuccess, let requirement,
-              SecRequirementCopyString(requirement, [], &text) == errSecSuccess, let text else {
+        guard let text = designatedRequirementText(of: code) else {
             throw PfctlError("\(path) has no designated requirement")
         }
-        return text as String
+        return text
     }
 
     /// This process's own designated requirement: for an ad-hoc app, the
@@ -50,25 +44,18 @@ public enum CodeIdentity {
     public static func ownRequirement() -> String? {
         var code: SecCode?
         var staticCode: SecStaticCode?
-        var requirement: SecRequirement?
-        var text: CFString?
         guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
-              SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
-              SecCodeCopyDesignatedRequirement(staticCode, [], &requirement) == errSecSuccess, let requirement,
-              SecRequirementCopyString(requirement, [], &text) == errSecSuccess, let text
+              SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode
         else { return nil }
-        return text as String
+        return designatedRequirementText(of: staticCode)
     }
 
     /// A bundle that passes the strict check AND meets `requirement`.
     public static func bundle(_ path: String, meets requirementText: String) throws {
-        var code: SecStaticCode?
-        var requirement: SecRequirement?
-        guard SecRequirementCreateWithString(requirementText as CFString, [], &requirement) == errSecSuccess
-        else { throw PfctlError("not a code-signing requirement: \(requirementText)") }
-        guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &code) == errSecSuccess,
-              let code else { throw PfctlError("\(path) is not a signed bundle") }
-        let strict = SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckAllArchitectures | kSecCSCheckNestedCode)
+        guard let requirement = requirement(requirementText) else {
+            throw PfctlError("not a code-signing requirement: \(requirementText)")
+        }
+        let code = try staticCode(atPath: path)
         let validity = SecStaticCodeCheckValidity(code, strict, requirement)
         guard validity == errSecSuccess else {
             throw PfctlError("\(path) is not the app that asked (\(validity)): changed since it was opened?")
@@ -96,12 +83,41 @@ public enum CodeIdentity {
 
     /// Valid signature, and (if given) meets a code-signing requirement.
     private static func satisfies(_ code: SecCode, _ requirementText: String?) -> Bool {
-        var requirement: SecRequirement?
+        var parsed: SecRequirement?
         if let requirementText {
-            guard SecRequirementCreateWithString(requirementText as CFString, [], &requirement)
-                    == errSecSuccess else { return false }
+            guard let requirement = requirement(requirementText) else { return false }
+            parsed = requirement
         }
-        return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
+        return SecCodeCheckValidity(code, [], parsed) == errSecSuccess
+    }
+
+    /// Requirement text parsed; nil if it is not the code-signing language.
+    static func requirement(_ text: String) -> SecRequirement? {
+        var requirement: SecRequirement?
+        guard SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess else { return nil }
+        return requirement
+    }
+
+    // MARK: bundles on disk
+
+    /// Every architecture and every nested framework or helper, not just
+    /// the main executable: a bundle is only as trustworthy as its parts.
+    private static let strict = SecCSFlags(
+        rawValue: kSecCSStrictValidate | kSecCSCheckAllArchitectures | kSecCSCheckNestedCode)
+
+    private static func staticCode(atPath path: String) throws -> SecStaticCode {
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &code) == errSecSuccess,
+              let code else { throw PfctlError("\(path) is not a signed bundle") }
+        return code
+    }
+
+    private static func designatedRequirementText(of code: SecStaticCode) -> String? {
+        var requirement: SecRequirement?
+        var text: CFString?
+        guard SecCodeCopyDesignatedRequirement(code, [], &requirement) == errSecSuccess, let requirement,
+              SecRequirementCopyString(requirement, [], &text) == errSecSuccess, let text else { return nil }
+        return text as String
     }
 
     private static func signingInformation(_ code: SecCode) -> [String: Any] {

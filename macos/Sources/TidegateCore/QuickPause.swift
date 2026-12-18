@@ -48,7 +48,7 @@ public struct QuickPauseRequest: Codable, Equatable, Sendable {
         if descriptor < 0 && errno == ENOENT { return nil }
         guard descriptor >= 0 else {
             throw QuickPauseError(
-                "could not open the quick-pause request: \(String(cString: strerror(errno)))"
+                "could not open the quick-pause request: \(errnoText())"
             )
         }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
@@ -63,7 +63,7 @@ public struct QuickPauseRequest: Codable, Equatable, Sendable {
             throw QuickPauseError("the quick-pause request is larger than 16 KiB")
         }
         let data = try handle.read(upToCount: maxRequestBytes) ?? Data()
-        let request = try JSONDecoder.tidegate.decode(QuickPauseRequest.self, from: data)
+        let request = try AtomicFile.decode(QuickPauseRequest.self, from: data, dates: .iso8601)
         guard request.version == currentVersion else {
             throw QuickPauseError(
                 "quick-pause version \(request.version) is not supported"
@@ -73,11 +73,7 @@ public struct QuickPauseRequest: Codable, Equatable, Sendable {
     }
 
     public func write(to path: String) throws {
-        let data = try JSONEncoder.tidegate.encode(self)
-        guard let text = String(data: data, encoding: .utf8) else {
-            throw QuickPauseError("could not encode the quick-pause request")
-        }
-        try AtomicFile.write(text + "\n", to: path, mode: 0o600)
+        try AtomicFile.writeJSON(self, to: path, mode: 0o600, dates: .iso8601)
     }
 
     /// Darwin notifications carry no payload. They only wake the service;
@@ -233,34 +229,11 @@ public struct ServiceStatus: Codable, Equatable, Sendable {
 
     public static func read(from path: String = InstallPaths.serviceStatus) throws
         -> ServiceStatus {
-        try JSONDecoder.tidegate.decode(
-            ServiceStatus.self,
-            from: Data(contentsOf: URL(fileURLWithPath: path))
-        )
+        try AtomicFile.decode(ServiceStatus.self, from: Data(contentsOf: URL(fileURLWithPath: path)),
+                              dates: .iso8601)
     }
 
     public func write(to path: String = InstallPaths.serviceStatus) throws {
-        let data = try JSONEncoder.tidegate.encode(self)
-        guard let text = String(data: data, encoding: .utf8) else {
-            throw QuickPauseError("could not encode service status")
-        }
-        try AtomicFile.write(text + "\n", to: path, mode: 0o644)
-    }
-}
-
-private extension JSONEncoder {
-    static var tidegate: JSONEncoder {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return encoder
-    }
-}
-
-private extension JSONDecoder {
-    static var tidegate: JSONDecoder {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return decoder
+        try AtomicFile.writeJSON(self, to: path, mode: 0o644, dates: .iso8601)
     }
 }

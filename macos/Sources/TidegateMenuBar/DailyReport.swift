@@ -95,7 +95,8 @@ final class DailyReports: NSObject, ObservableObject, UNUserNotificationCenterDe
     /// The last day delivered, so a restart does not deliver it twice.
     private static let lastDeliveredKey = "lastDailyReport"
     private let client: ControlClient
-    private var window: NSWindow?
+    private let window = AppWindow(title: "Tidegate Daily Report", size: NSSize(width: 720, height: 560),
+                                   style: [.titled, .closable, .resizable, .miniaturizable])
 
     init(client: ControlClient) {
         self.client = client
@@ -208,18 +209,8 @@ final class DailyReports: NSObject, ObservableObject, UNUserNotificationCenterDe
 
     func openWindow() {
         guard latest != nil else { return }
-        if window == nil {
-            let created = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 560),
-                                   styleMask: [.titled, .closable, .resizable, .miniaturizable],
-                                   backing: .buffered, defer: false)
-            created.title = "Tidegate Daily Report"
-            created.isReleasedWhenClosed = false
-            created.contentView = NSHostingView(rootView: ReportView().environmentObject(self))
-            created.center()
-            window = created
-        }
-        NSApp.activate()
-        window?.makeKeyAndOrderFront(nil)
+        // Kept, not replaced: ReportView follows this object as days change.
+        window.show(ReportView().environmentObject(self), replacingContent: false)
     }
 }
 
@@ -416,8 +407,7 @@ struct ReportView: View {
         let narration = technical ? delivered.technicalSummary : delivered.simpleSummary
         var text = technical ? delivered.report.technicalText() : delivered.report.simpleText()
         if case .written(let paragraph) = narration { text = "AI summary: \(paragraph)\n\n" + text }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        Clipboard.copy(text)
     }
 }
 

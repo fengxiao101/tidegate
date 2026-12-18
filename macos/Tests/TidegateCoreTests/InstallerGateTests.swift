@@ -15,13 +15,7 @@ final class InstallerGateTests: XCTestCase {
     private static let uninstaller = ops.appendingPathComponent("uninstall.sh")
 
     override func setUpWithError() throws {
-        dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("gk-gate-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    }
-
-    override func tearDownWithError() throws {
-        try? FileManager.default.removeItem(at: dir)
+        dir = try temporaryDirectory()
     }
 
     private func path(_ name: String) -> String { dir.appendingPathComponent(name).path }

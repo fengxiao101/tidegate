@@ -68,8 +68,7 @@ public final class StoppedPrograms: @unchecked Sendable {
     /// `path` nil: kept in memory only (tests, dry runs).
     public init(path: String? = InstallPaths.stoppedPrograms) {
         self.path = path
-        let saved = path.flatMap { FileManager.default.contents(atPath: $0) }
-            .flatMap { try? JSONDecoder().decode([StoppedProgram].self, from: $0) } ?? []   // as writeJSON wrote it
+        let saved = path.flatMap { AtomicFile.readJSON([StoppedProgram].self, from: $0) } ?? []
         entries = Dictionary(saved.map { ($0.family, $0) }, uniquingKeysWith: { first, _ in first })
     }
 

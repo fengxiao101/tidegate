@@ -58,10 +58,7 @@ public enum ControlChannel {
         guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
         let requirement = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // Check it parses: a bad pin must refuse everyone, not crash.
-        var parsed: SecRequirement?
-        guard !requirement.isEmpty,
-              SecRequirementCreateWithString(requirement as CFString, [], &parsed) == errSecSuccess
-        else { return nil }
+        guard !requirement.isEmpty, CodeIdentity.requirement(requirement) != nil else { return nil }
         return requirement
     }
 
@@ -156,23 +153,27 @@ public final class ControlClient: @unchecked Sendable {
 
     /// "Stopped recently", decoded; or nil and a sentence.
     public func stoppedPrograms(reply: @escaping @Sendable ([StoppedProgram]?, String?) -> Void) {
-        guard let control = daemon(onFailure: { reply(nil, $0) }) else { return }
-        control.stoppedPrograms { data, message in
-            guard let data, let list = try? ReportJSON.decoder().decode([StoppedProgram].self, from: data) else {
-                return reply(nil, message ?? "Tidegate's background service sent an unreadable list.")
-            }
-            reply(list, nil)
-        }
+        fetch("list", { $0.stoppedPrograms(reply: $1) },
+              decode: { try ReportJSON.decoder().decode([StoppedProgram].self, from: $0) }, reply: reply)
     }
 
     /// One day's report, decoded; or nil and a sentence.
     public func auditReport(day: String, reply: @escaping @Sendable (AuditReport?, String?) -> Void) {
+        fetch("report", { $0.auditReport(day: day, reply: $1) }, decode: AuditReport.decode, reply: reply)
+    }
+
+    /// One request answered with JSON. Unreadable is a failure with a
+    /// sentence, like an unreachable service: never an empty answer.
+    private func fetch<Value>(_ what: String,
+                              _ call: (TidegateControl, @escaping @Sendable (Data?, String?) -> Void) -> Void,
+                              decode: @escaping @Sendable (Data) throws -> Value,
+                              reply: @escaping @Sendable (Value?, String?) -> Void) {
         guard let control = daemon(onFailure: { reply(nil, $0) }) else { return }
-        control.auditReport(day: day) { data, message in
-            guard let data, let report = try? AuditReport.decode(data) else {
-                return reply(nil, message ?? "Tidegate's background service sent an unreadable report.")
+        call(control) { data, message in
+            guard let data, let value = try? decode(data) else {
+                return reply(nil, message ?? "Tidegate's background service sent an unreadable \(what).")
             }
-            reply(report, nil)
+            reply(value, nil)
         }
     }
 

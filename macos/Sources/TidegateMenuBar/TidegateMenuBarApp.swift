@@ -27,12 +27,11 @@ struct TidegateMenuBarApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            TidegateMenu()
-                .environmentObject(model)
-                .environmentObject(model.reports)
+            model.menu
         } label: {
+            // The card's own words, so VoiceOver hears what sighted people read.
             Image(systemName: model.state.symbolName)
-                .accessibilityLabel("Tidegate: \(model.state.title)")
+                .accessibilityLabel("Tidegate: \(model.headline), \(model.subline)")
         }
         .menuBarExtraStyle(.window)
     }
@@ -83,7 +82,6 @@ enum AdminAction: Equatable {
 @MainActor
 final class MenuBarModel: ObservableObject {
     @Published private(set) var state: MenuState = .needsSetup
-    @Published var duration: DurationChoice = .indefinite
     @Published private(set) var sendError: String?
     @Published private(set) var adminRunning: AdminAction?
     @Published private(set) var adminFailure: String?
@@ -109,6 +107,8 @@ final class MenuBarModel: ObservableObject {
     private var statusError: String?
     private var unconfirmed: UnconfirmedRequest?
     private var timer: AnyCancellable?
+    /// What the last Go Offline asked for, so Try Again asks the same.
+    private var lastPause: DurationChoice = .indefinite
     /// A fixed picture (debug snapshots): never asks the service.
     private var isPreview = false
 
@@ -198,8 +198,9 @@ final class MenuBarModel: ObservableObject {
         checkWindow.show(Diagnostics.checks(inputs))
     }
 
-    func pause() {
-        send(paused: true, endsAt: duration.end(from: Date()))
+    func pause(for choice: DurationChoice) {
+        lastPause = choice
+        send(paused: true, endsAt: choice.end(from: Date()))
     }
 
     func resume() {
@@ -209,7 +210,7 @@ final class MenuBarModel: ObservableObject {
     /// Re-sends whatever the unanswered request asked for.
     func retry() {
         guard let unconfirmed else { return refresh() }
-        unconfirmed.pausing ? pause() : resume()
+        unconfirmed.pausing ? pause(for: lastPause) : resume()
     }
 
     var hasUnconfirmedRequest: Bool { unconfirmed != nil }
@@ -223,19 +224,14 @@ final class MenuBarModel: ObservableObject {
     /// that can make the Mac feel slower.
     func setStrict(_ on: Bool) {
         if on {
-            let alert = NSAlert()
-            alert.messageText = "Turn on Strict mode?"
-            alert.informativeText = "Strict keeps your internet closed even while you are "
-                + "using your Mac. It opens only for the app you are using, things you started, "
-                + "and apps you use regularly.\n\n"
-                + "This can make things slower. A website or app may pause for about a second "
-                + "each time it connects to something new. If anything feels slow or stops "
-                + "working, turn Strict off in this menu."
-            alert.alertStyle = .warning
-            alert.addButton(withTitle: "Turn On Strict Mode")
-            alert.addButton(withTitle: "Cancel")
-            NSApp.activate()
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            guard confirm("Turn on Strict mode?",
+                          "Strict keeps your internet closed even while you are "
+                          + "using your Mac. It opens only for the app you are using, things you started, "
+                          + "and apps you use regularly.\n\n"
+                          + "This can make things slower. A website or app may pause for about a second "
+                          + "each time it connects to something new. If anything feels slow or stops "
+                          + "working, turn Strict off in this menu.",
+                          button: "Turn On Strict Mode", warning: true) else { return }
         }
         ask { control, reply in control.setStrict(on, reply: reply) }
     }
@@ -249,16 +245,11 @@ final class MenuBarModel: ObservableObject {
     /// this asks first.
     func setRemoteAccess(_ on: Bool) {
         if on {
-            let alert = NSAlert()
-            alert.messageText = "Allow remote access?"
-            alert.informativeText = "Remote Login (SSH) and Screen Sharing will accept connections "
-                + "from anywhere on the internet, not only your trusted networks. Turn this on only "
-                + "if you connect to this Mac from elsewhere, and use strong passwords."
-            alert.alertStyle = .warning
-            alert.addButton(withTitle: "Allow Remote Access")
-            alert.addButton(withTitle: "Cancel")
-            NSApp.activate()
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            guard confirm("Allow remote access?",
+                          "Remote Login (SSH) and Screen Sharing will accept connections "
+                          + "from anywhere on the internet, not only your trusted networks. Turn this on only "
+                          + "if you connect to this Mac from elsewhere, and use strong passwords.",
+                          button: "Allow Remote Access", warning: true) else { return }
         }
         ask { control, reply in control.setRemoteAccess(on, reply: reply) }
     }
@@ -275,14 +266,10 @@ final class MenuBarModel: ObservableObject {
     }
 
     func allow(_ program: StoppedProgram) {
-        let alert = NSAlert()
-        alert.messageText = "Let \(program.name) connect?"
-        alert.informativeText = "It will be treated like an app you use: it may reach its servers "
-            + "while you are away. Allow it only if you know what it is."
-        alert.addButton(withTitle: "Allow")
-        alert.addButton(withTitle: "Cancel")
-        NSApp.activate()
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard confirm("Let \(program.name) connect?",
+                      "It will be treated like an app you use: it may reach its servers "
+                      + "while you are away. Allow it only if you know what it is.",
+                      button: "Allow") else { return }
         ask { control, reply in control.allowProgram(program.family, reply: reply) }
         stopped.removeAll { $0.family == program.family }
     }
@@ -352,15 +339,25 @@ final class MenuBarModel: ObservableObject {
     /// It refuses while a block is loaded (no --force), so a schedule cannot
     /// be lifted from here.
     func uninstall() {
+        guard confirm("Uninstall Tidegate?",
+                      "This removes the background service and its "
+                      + "firewall rules. You will be asked for an administrator password.",
+                      button: "Uninstall") else { return }
+        runAsAdministrator(.uninstall, AdminCommand.clean(InstallPaths.uninstaller, ["--commit"]))
+    }
+
+    /// A yes/Cancel dialog, brought to the front: a menu bar app is not
+    /// active, so without that the dialog opens behind other windows.
+    private func confirm(_ title: String, _ detail: String, button: String,
+                         warning: Bool = false) -> Bool {
         let alert = NSAlert()
-        alert.messageText = "Uninstall Tidegate?"
-        alert.informativeText = "This removes the background service and its "
-            + "firewall rules. You will be asked for an administrator password."
-        alert.addButton(withTitle: "Uninstall")
+        alert.messageText = title
+        alert.informativeText = detail
+        if warning { alert.alertStyle = .warning }
+        alert.addButton(withTitle: button)
         alert.addButton(withTitle: "Cancel")
         NSApp.activate()
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        runAsAdministrator(.uninstall, AdminCommand.clean(InstallPaths.uninstaller, ["--commit"]))
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     /// `command`: a full argv from AdminCommand, which never inherits this
@@ -438,56 +435,5 @@ enum AdministratorScript {
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
         return "\"\(escaped)\""
-    }
-}
-
-// MARK: - How each state looks
-
-extension MenuState {
-    var title: String {
-        switch self {
-        case .needsSetup: "Not set up"
-        case .available: "Off · normal internet"
-        case .pausing: "Pausing…"
-        case .resuming: "Resuming…"
-        case .quickPause: "Internet paused"
-        case .scheduledOrLocked: "Blocked by schedule"
-        case .protected(let open, _, _): open ? "On · open for you" : "On · closed while you are away"
-        case .notResponding: "Not responding"
-        case .problem: "Needs attention"
-        }
-    }
-
-    /// Shape as well as color, so the state reads without color vision.
-    var symbolName: String {
-        switch self {
-        case .needsSetup: "network.badge.shield.half.filled"
-        case .available: "network"
-        case .pausing, .resuming: "arrow.triangle.2.circlepath"
-        case .quickPause: "pause.circle.fill"
-        case .scheduledOrLocked: "lock.fill"
-        case .protected: "checkmark.shield.fill"
-        case .notResponding, .problem: "exclamationmark.triangle.fill"
-        }
-    }
-
-    /// Not while anything is blocked: the uninstaller would refuse anyway
-    /// (it is gated), and Resume is the right door for a quick pause.
-    var canUninstall: Bool {
-        switch self {
-        // The gate is not a commitment: Uninstall works while it is on.
-        case .available, .notResponding, .problem, .protected: true
-        case .needsSetup, .pausing, .resuming, .quickPause, .scheduledOrLocked: false
-        }
-    }
-
-    var color: Color {
-        switch self {
-        case .quickPause: .blue
-        case .scheduledOrLocked: .orange
-        case .protected: .green
-        case .notResponding, .problem: .red
-        case .needsSetup, .available, .pausing, .resuming: .gray
-        }
     }
 }

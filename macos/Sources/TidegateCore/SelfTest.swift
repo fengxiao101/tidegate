@@ -287,8 +287,7 @@ public enum SelfTestLease {
     }
 
     public static func isHeld(at now: Date, path: String = InstallPaths.selfTestLease) -> Bool {
-        guard let data = FileManager.default.contents(atPath: path),
-              let lease = try? JSONDecoder().decode(Lease.self, from: data) else { return false }
+        guard let lease = AtomicFile.readJSON(Lease.self, from: path) else { return false }
         let left = lease.until.timeIntervalSince(now)
         return left > 0 && left <= maximumSeconds
     }

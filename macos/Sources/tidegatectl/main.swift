@@ -728,22 +728,17 @@ func runGate(_ options: Options) throws -> Int32 {
     case "on": settings.enabled = true
     case "off": settings.enabled = false
     case "away":
-        guard let minutes = Double(options.paths[1]), minutes >= 0, minutes <= 60 else {
-            throw Failure("gate away takes 0 to 60 minutes (0 ends it)")
-        }
-        settings.forceAwayUntil = minutes == 0 ? nil : Date().addingTimeInterval(minutes * 60)
+        let minutes = try parseMinutes(options.paths[1], in: 0...60, orFail: "gate away takes 0 to 60 minutes (0 ends it)")
+        settings.forceAwayUntil = ending(afterMinutes: minutes)
     case "strict":
-        guard ["on", "off"].contains(options.paths[1]) else { throw Failure("gate strict takes on or off") }
-        settings.strictWhilePresent = options.paths[1] == "on"
+        settings.strictWhilePresent = try onOff(options.paths[1], for: "gate strict")
     case "remote":
-        guard ["on", "off"].contains(options.paths[1]) else { throw Failure("gate remote takes on or off") }
-        settings.remoteAccess = options.paths[1] == "on"
+        settings.remoteAccess = try onOff(options.paths[1], for: "gate remote")
     case "watch":
         // Minutes, for tests; the menu's watch is a week (GateSettings.watchSeconds).
-        guard let minutes = Double(options.paths[1]), minutes >= 0, minutes <= 7 * 24 * 60 else {
-            throw Failure("gate watch takes 0 to 10080 minutes (0 ends it)")
-        }
-        settings.watchUntil = minutes == 0 ? nil : Date().addingTimeInterval(minutes * 60)
+        let minutes = try parseMinutes(options.paths[1], in: 0...(7 * 24 * 60),
+                                  orFail: "gate watch takes 0 to 10080 minutes (0 ends it)")
+        settings.watchUntil = ending(afterMinutes: minutes)
     case "trust":
         guard let network else { throw Failure("no network Tidegate can recognise: is this Mac on a local network?") }
         settings.setTrust(true, for: network)
@@ -757,11 +752,35 @@ func runGate(_ options: Options) throws -> Int32 {
         return 0
     }
     // Root only: turning the gate off opens the internet (docs/08 §8).
-    guard geteuid() == 0 else { throw Failure("--commit needs root: the gate's settings are root's") }
+    try requireRoot(because: "the gate's settings are root's")
     try settings.save()
     QuickPauseRequest.notifyService()  // load the gate rules now, not in 30 s
     print("saved: gate \(settings.enabled ? "on" : "off"), \(settings.trustedNetworks.count) trusted network(s)")
     return 0
+}
+
+// MARK: - Arguments the setting commands share
+
+private func onOff(_ word: String, for command: String) throws -> Bool {
+    guard ["on", "off"].contains(word) else { throw Failure("\(command) takes on or off") }
+    return word == "on"
+}
+
+/// MINUTES as typed, refused outside `range` with `message`.
+private func parseMinutes(_ word: String, in range: ClosedRange<Double>, orFail message: String) throws -> Double {
+    guard let minutes = Double(word), range.contains(minutes) else { throw Failure(message) }
+    return minutes
+}
+
+/// When something MINUTES long from now ends; 0 means end it now (nil).
+private func ending(afterMinutes minutes: Double) -> Date? {
+    minutes == 0 ? nil : Date().addingTimeInterval(minutes * 60)
+}
+
+/// Root's files and root's service: a dry run needs neither.
+private func requireRoot(because reason: String? = nil) throws {
+    guard geteuid() != 0 else { return }
+    throw Failure("--commit needs root" + (reason.map { ": \($0)" } ?? ""))
 }
 
 private func describe(_ network: NetworkFingerprint) -> String {
@@ -777,17 +796,17 @@ func runPause(_ options: Options) throws -> Int32 {
     }
     var endsAt: Date?
     if options.paths.count == 2 {
-        guard let minutes = Double(options.paths[1]), minutes > 0, minutes <= 24 * 60 else {
-            throw Failure("pause minutes must be between 0 and 1440")
-        }
-        endsAt = Date().addingTimeInterval(minutes * 60)
+        // Above 0: a pause of no length is a mistake, not an ending.
+        let minutes = try parseMinutes(options.paths[1], in: Double.leastNonzeroMagnitude...(24 * 60),
+                                  orFail: "pause minutes must be between 0 and 1440")
+        endsAt = ending(afterMinutes: minutes)
     }
     let request = QuickPauseRequest(paused: action == "on", endsAt: endsAt)
     guard options.commit else {
         print("dry run — would \(action == "on" ? "pause" : "resume")\(endsAt.map { " until \($0)" } ?? "")")
         return 0
     }
-    guard geteuid() == 0 else { throw Failure("--commit needs root") }
+    try requireRoot()
     try request.write(to: InstallPaths.quickPause)
     QuickPauseRequest.notifyService()
     print("\(request.id.uuidString)")
@@ -823,10 +842,10 @@ func pin(_ requirement: String, commit: Bool) throws -> Int32 {
         print("dry run — would allow: \(requirement)")
         return 0
     }
-    guard geteuid() == 0 else { throw Failure("--commit needs root") }
+    try requireRoot()
     try AtomicFile.write(requirement + "\n", to: InstallPaths.appRequirement, mode: 0o644)
     // The listener reads the pin when it starts.
-    _ = try? Subprocess.run("/bin/launchctl", ["kickstart", "-k", "system/\(InstallPaths.label)"])
+    _ = try? Subprocess.run("/bin/launchctl", ["kickstart", "-k", InstallPaths.launchdTarget(InstallPaths.label)])
     print("allowed: \(requirement)")
     return 0
 }

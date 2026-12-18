@@ -16,10 +16,8 @@ final class LedgerConformanceTests: XCTestCase {
             let name = item["name"] as? String ?? "?"
             let bytes = try XCTUnwrap(Data(base64Encoded: item["bytes_base64"] as? String ?? ""))
             let expected = try XCTUnwrap(item["expect_count"] as? Int)
-            let path = FileManager.default.temporaryDirectory
-                .appendingPathComponent("ledger-\(UUID().uuidString).jsonl").path
+            let path = try temporaryPath("ledger.jsonl")
             FileManager.default.createFile(atPath: path, contents: bytes)
-            defer { try? FileManager.default.removeItem(atPath: path) }
             let got = Ledger(path: path).count(of: kind)
             if got != expected { failures.append("\(name): expected \(expected), got \(got)") }
         }

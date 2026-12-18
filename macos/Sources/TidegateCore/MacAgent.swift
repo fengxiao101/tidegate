@@ -602,7 +602,7 @@ public struct MacAgent {
                 "the daemon is NOT running (or \(MacAgent.staleDescription): stopped or "
                 + "hung). The watchdog is loaded but may be "
                 + "switched off the same way, so nothing may be following the schedule",
-                "sudo launchctl kickstart -k system/" + InstallPaths.label
+                InstallPaths.restartDaemon
                 + " — and check System Settings > General > Login Items & Extensions"
             )
         }
@@ -640,7 +640,7 @@ public struct MacAgent {
                 scheduleCheckName, .fail,
                 "the schedule says \(mode.rawValue) but NO block is loaded. Nothing has "
                 + "applied the schedule since it changed",
-                "is the daemon running? sudo launchctl kickstart -k system/" + InstallPaths.label
+                "is the daemon running? " + InstallPaths.restartDaemon
                 + " — and see the watchdog check above. (Right at a window boundary this "
                 + "can be one tick behind; if it persists, it is real.)"
             )
@@ -899,7 +899,7 @@ public struct MacAgent {
     private func checkNoPendingSelfDestruct() -> AgentCheck {
         let name = "no pending self-destruct"
         let disarm = "sudo rm \(InstallPaths.trialDeadline) "
-            + "&& sudo launchctl bootout system/\(InstallPaths.trialLabel)"
+            + "&& sudo launchctl bootout \(InstallPaths.launchdTarget(InstallPaths.trialLabel))"
         switch TrialExpiry.state() {
         case .none:
             return AgentCheck(name, .pass, "no trial expiry is armed")

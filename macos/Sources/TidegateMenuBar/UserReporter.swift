@@ -77,26 +77,8 @@ enum MediaDevices {
     /// nil if the process list cannot be read.
     @available(macOS 14.2, *)
     private static func anyProcessRecording() -> Bool? {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyProcessObjectList,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var size: UInt32 = 0
-        let system = AudioObjectID(kAudioObjectSystemObject)
-        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == 0 else { return nil }
-        var processes = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &processes) == 0 else { return nil }
-        return processes.contains { process in
-            var address = AudioObjectPropertyAddress(
-                mSelector: kAudioProcessPropertyIsRunningInput,
-                mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain
-            )
-            var running: UInt32 = 0
-            var size = UInt32(MemoryLayout<UInt32>.size)
-            return AudioObjectGetPropertyData(process, &address, 0, nil, &size, &running) == 0 && running != 0
-        }
+        objectList(kAudioHardwarePropertyProcessObjectList)?
+            .contains { flag($0, kAudioProcessPropertyIsRunningInput) }
     }
 
     static func cameraInUse() -> Bool {
@@ -126,19 +108,9 @@ enum MediaDevices {
         }
     }
 
+    /// Every audio device; none if the list cannot be read.
     private static func audioDevices() -> [AudioObjectID] {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDevices,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size) == 0
-        else { return [] }
-        var devices = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &devices) == 0
-        else { return [] }
-        return devices
+        objectList(kAudioHardwarePropertyDevices) ?? []
     }
 
     /// Output devices also "run" while music plays; only inputs mean a call.
@@ -153,13 +125,35 @@ enum MediaDevices {
     }
 
     private static func isRunning(_ device: AudioObjectID) -> Bool {
+        flag(device, kAudioDevicePropertyDeviceIsRunningSomewhere)
+    }
+
+    // MARK: CoreAudio reads
+
+    /// A list of objects the system object holds; nil if it cannot be read.
+    private static func objectList(_ selector: AudioObjectPropertySelector) -> [AudioObjectID]? {
         var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+            mSelector: selector,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )
-        var running: UInt32 = 0
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == 0 else { return nil }
+        var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &objects) == 0 else { return nil }
+        return objects
+    }
+
+    /// A UInt32 property read as true/false; false if it cannot be read.
+    private static func flag(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> Bool {
+        var address = AudioObjectPropertyAddress(
+            mSelector: selector,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var value: UInt32 = 0
         var size = UInt32(MemoryLayout<UInt32>.size)
-        return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &running) == 0 && running != 0
+        return AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == 0 && value != 0
     }
 }

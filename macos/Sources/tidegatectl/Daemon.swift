@@ -12,11 +12,21 @@ import TidegateCore
 /// Timestamped so launchd's log is readable. No logging framework: this
 /// writes to stdout and launchd captures it, which is all a daemon needs.
 func log(_ message: String) {
-    let stamp = ISO8601DateFormatter().string(from: Date())
-    print("\(stamp)  \(message)")
+    print("\(stamp(Date()))  \(message)")
     // Line-buffered when piped to a file, so a crash doesn't lose the last
     // thing we said before it.
     fflush(stdout)
+}
+
+/// A time as the log writes it; "nil" for none.
+func stamp(_ date: Date?) -> String {
+    date.map { ISO8601DateFormatter().string(from: $0) } ?? "nil"
+}
+
+/// The A10 attribution trace (docs/09): on while its flag file exists, so
+/// a VM run can turn it on without restarting the service.
+var debuggingAttribution: Bool {
+    FileManager.default.fileExists(atPath: InstallPaths.debugAttribution)
 }
 
 /// Is this machine set up to enforce? Decides what a missing policy means.
@@ -235,7 +245,7 @@ final class GateLog: @unchecked Sendable {
     func record(_ outcomes: [AwayOpener.Outcome], present: Bool, awaySince: Date? = nil, now: Date = Date()) {
         // "strict" while you are here, "away" otherwise.
         let mode = present ? "strict" : "away"
-        let debugging = FileManager.default.fileExists(atPath: InstallPaths.debugAttribution)
+        let debugging = debuggingAttribution
         for outcome in outcomes {
             if debugging { log("ATTRIB gate " + Self.attribution(outcome, awaySince: awaySince)) }
             guard let verdict = outcome.verdict else { continue }
@@ -249,7 +259,7 @@ final class GateLog: @unchecked Sendable {
     /// The watch week's judging, under the same debug flag. VM runs 4 to 7
     /// never saw a would-have-stopped note, with no trace of why.
     func traceWatch(_ attempts: Int, _ outcomes: [AwayOpener.Outcome], awaySince: Date?) {
-        guard FileManager.default.fileExists(atPath: InstallPaths.debugAttribution) else { return }
+        guard debuggingAttribution else { return }
         log("ATTRIB watch \(attempts) passed connections, \(outcomes.count) judged")
         for outcome in outcomes { log("ATTRIB watch " + Self.attribution(outcome, awaySince: awaySince)) }
     }
@@ -265,7 +275,7 @@ final class GateLog: @unchecked Sendable {
         return "\(attempt.transport) :\(attempt.localPort) -> \(attempt.remoteAddress):\(attempt.remotePort) "
             + "pid=\(outcome.pid.map(String.init) ?? "none") \(parties) "
             + "verdict=\(outcome.verdict.map { "\($0.allowed ? "open" : "refuse") \($0.reason.rawValue)" } ?? "none") "
-            + "awaySince=\(awaySince.map { ISO8601DateFormatter().string(from: $0) } ?? "nil")"
+            + "awaySince=\(stamp(awaySince))"
     }
 
     private func mayLog(_ now: Date) -> Bool {
@@ -515,9 +525,8 @@ func runDaemon(_ options: Options) throws -> Int32 {
         recorder.tick(enabled: state.enabled && gateRules.loaded, open: state.open, at: Date())
         let known = control.knownApps
         // A10 debugging: the report's side of each label, beside the gate's.
-        if FileManager.default.fileExists(atPath: InstallPaths.debugAttribution) {
-            let away = state.awaySince.map { ISO8601DateFormatter().string(from: $0) } ?? "nil"
-            let suffix = " known=\(known.count) awaySince=\(away)"
+        if debuggingAttribution {
+            let suffix = " known=\(known.count) awaySince=\(stamp(state.awaySince))"
             traffic.trace = { line in log("ATTRIB report " + line + suffix) }
         } else {
             traffic.trace = nil

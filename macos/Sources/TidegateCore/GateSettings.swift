@@ -99,8 +99,7 @@ public struct GateSettings: Codable, Equatable, Sendable {
     /// trusting nothing.
     public static func load(from path: String = InstallPaths.gateSettings) -> GateSettings {
         guard FileManager.default.fileExists(atPath: path) else { return GateSettings() }
-        guard let data = FileManager.default.contents(atPath: path),
-              let settings = try? JSONDecoder().decode(GateSettings.self, from: data),
+        guard let settings = AtomicFile.readJSON(GateSettings.self, from: path),
               settings.version == currentVersion else {
             return GateSettings(enabled: true)
         }
@@ -235,8 +234,7 @@ public enum NetworkIdentity {
         guard let route = defaultGateway(fromRoute: run("/sbin/route", ["-n", "get", "default"])) else { return [] }
         let answer = run("/usr/sbin/ipconfig", ["getoption", route.interface, "server_identifier"])
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        var v4 = in_addr()
-        return inet_pton(AF_INET, answer, &v4) == 1 ? [answer] : []
+        return Address.bytes(of: answer, family: 4) == nil ? [] : [answer]
     }
 
     /// Networks of this Mac's own virtual machines, from `ifconfig`.
@@ -300,25 +298,15 @@ public enum NetworkIdentity {
         let words = line.split(separator: " ").map(String.init)
         guard words.first == "inet6", words.count >= 4, words[2] == "prefixlen",
               let length = Int(words[3]), (8...128).contains(length) else { return nil }
-        var address = in6_addr()
+        // Without the "%bridge100" scope suffix, which inet_pton refuses.
         let text = String(words[1].split(separator: "%").first ?? "")
-        guard inet_pton(AF_INET6, text, &address) == 1 else { return nil }
-        var bytes = withUnsafeBytes(of: address) { Array($0) }
-        if bytes[0] == 0xfe && bytes[1] & 0xc0 == 0x80 { return nil }
-        for index in bytes.indices {
-            let keep = max(0, min(8, length - index * 8))
-            bytes[index] &= keep == 8 ? 0xff : UInt8(truncatingIfNeeded: 0xff << (8 - keep))
-        }
-        withUnsafeMutableBytes(of: &address) { $0.copyBytes(from: bytes) }
-        var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
-        guard inet_ntop(AF_INET6, &address, &buffer, socklen_t(buffer.count)) != nil else { return nil }
-        let printed = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
-        return String(decoding: printed, as: UTF8.self) + "/\(length)"
+        guard let address = Address.bytes(of: text, family: 6), !Address.isLinkLocalV6(address),
+              let network = Address.text(Address.masked(address, toPrefix: length)) else { return nil }
+        return network + "/\(length)"
     }
 
     static func isAddress(_ text: String) -> Bool {
-        var v4 = in_addr(), v6 = in6_addr()
-        return inet_pton(AF_INET, text, &v4) == 1 || inet_pton(AF_INET6, text, &v6) == 1
+        Address.family(ofBareAddress: text) != nil
     }
 
     /// "gateway: fe80::8202:9cff:fe66:9eee%en0" from the IPv6 default route.

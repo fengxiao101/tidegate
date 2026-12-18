@@ -263,7 +263,7 @@ public extension Destination {
         if inet_pton(AF_INET6, address, &v6) == 1 {
             let b = withUnsafeBytes(of: v6) { Array($0) }
             if b.prefix(15).allSatisfy({ $0 == 0 }) && b[15] == 1 { return .loopback }
-            if b[0] == 0xfe && b[1] & 0xc0 == 0x80 { return .linkLocal }
+            if Address.isLinkLocalV6(b) { return .linkLocal }
             if b[0] & 0xfe == 0xfc { return .localNetwork }   // fc00::/7
             if appleIPv6Blocks.contains(Array(b[0...3])) { return .appleNetwork }
             return .internet

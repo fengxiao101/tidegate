@@ -41,7 +41,7 @@ public struct Launchctl: ServiceInspector, Sendable {
     /// `launchctl print system/<label>`: nil when launchd does not hold the
     /// job (it exits non-zero), the description when it does.
     private func printJob(_ label: String) throws -> String? {
-        let result = try Subprocess.run(executable, ["print", "system/\(label)"])
+        let result = try Subprocess.run(executable, ["print", InstallPaths.launchdTarget(label)])
         return result.status == 0 ? result.stdout : nil
     }
 

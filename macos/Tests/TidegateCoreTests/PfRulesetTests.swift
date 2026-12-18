@@ -332,10 +332,9 @@ final class PfAnchorReferenceTests: XCTestCase {
     /// The silent-unblock trap: rules in an unreferenced anchor are loaded and
     /// never evaluated. These test the detection, not pf itself.
     private func writeConfig(_ body: String) throws -> String {
-        let url = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("pf.conf.\(UUID().uuidString)")
-        try body.write(to: url, atomically: true, encoding: .utf8)
-        return url.path
+        let path = try temporaryPath("pf.conf")
+        try body.write(toFile: path, atomically: true, encoding: .utf8)
+        return path
     }
 
     func testReferencePresentIsDetected() throws {

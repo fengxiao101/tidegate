@@ -291,10 +291,6 @@ enum Rules {
 
     static func total(_ entries: [TrafficEntry]) -> Int { entries.map(\.count).reduce(0, +) }
 
-    static func plural(_ count: Int, _ one: String, _ many: String) -> String {
-        "\(count) \(count == 1 ? one : many)"
-    }
-
     /// A program as a person would understand it, for the everyday report.
     static func everydayName(_ program: ProgramLabel) -> String {
         let what: String
@@ -332,7 +328,7 @@ enum Rules {
             guard program.kind == .unvouched else { return nil }
             let odd = runsFromOddPlace(program.path)
             let name = AuditReport.quoted(program.name)
-            let servers = plural(Set(rows.map(\.remote)).count, "server", "servers")
+            let servers = Wording.plural(Set(rows.map(\.remote)).count, "server", "servers")
             var plain: String
             if program.startedByUser {
                 // Developer tools live in hidden folders (.build, .venv,
@@ -342,7 +338,7 @@ enum Rules {
                     + "example with Homebrew."
             } else {
                 plain = "\(name) has no developer signature, was not started by you, and connected to "
-                    + "\(servers) \(plural(total(rows), "time", "times")). "
+                    + "\(servers) \(Wording.plural(total(rows), "time", "times")). "
                     + "If you do not recognise it, it may be unwanted software."
                 if odd { plain += " It runs from a hidden or temporary folder, which real apps rarely do." }
             }
@@ -371,7 +367,7 @@ enum Rules {
         return grouped(tried).compactMap { program, rows in
             guard isGeneralTool(program), !program.startedByUser else { return nil }
             let reached = rows.filter(\.allowed)
-            let servers = plural(Set(rows.map(\.remote)).count, "server", "servers")
+            let servers = Wording.plural(Set(rows.map(\.remote)).count, "server", "servers")
             let what = reached.isEmpty
                 ? "tried to connect to \(servers) without you starting it, and Tidegate stopped it"
                 : "connected to \(servers) without you starting it"
@@ -404,7 +400,7 @@ enum Rules {
             let where_ = rows.contains(where: outside) ? "the internet" : "the local network"
             let when = rows.allSatisfy(\.whileAway) ? " while you were away"
                 : rows.contains(where: \.whileAway) ? "" : " while Strict was on"
-            let times = plural(total(rows), "connection", "connections")
+            let times = Wording.plural(total(rows), "connection", "connections")
             let plain = suspicious
                 ? "Tidegate stopped \(name), a program nobody vouches for, from reaching \(where_) "
                     + "(\(times))\(when). If you do not recognise it, it may be unwanted software."
@@ -412,7 +408,7 @@ enum Rules {
                     + "app you use, using it for a few seconds lets it work in the background."
             let tries = total(rows)
             let everyday = suspicious
-                ? "It tried to go online \(tries == 1 ? "once" : "\(tries) times"), and Tidegate stopped it."
+                ? "It tried to go online \(Wording.times(tries)), and Tidegate stopped it."
                 : "\(name) was kept offline\(when). If you use it, keep it open for a few seconds "
                     + "next time, and it will be let through."
             return AuditReport.Finding(
@@ -439,7 +435,7 @@ enum Rules {
             // system's own name servers are only information.
             let suspicious = refused > 0 || (program.kind == .unvouched && !program.startedByUser)
             var plain = "\(AuditReport.quoted(program.name)) looked up names itself, not through macOS "
-                + "(\(plural(total(rows), "lookup", "lookups")))."
+                + "(\(Wording.plural(total(rows), "lookup", "lookups")))."
             if refused > 0 {
                 plain += " Tidegate refused \(refused) of them, sent to name servers this Mac does not use."
             }
@@ -529,7 +525,7 @@ enum Rules {
             findings.append(AuditReport.Finding(
                 level: .forInformation, rule: "inbound",
                 plain: "\(total(fromInternet)) attempts from the internet to connect into this Mac were "
-                    + "refused, from \(plural(Set(fromInternet.map(\.remote)).count, "address", "addresses")).",
+                    + "refused, from \(Wording.plural(Set(fromInternet.map(\.remote)).count, "address", "addresses")).",
                 details: [Rules.servers(fromInternet)]
             ))
         }
@@ -639,11 +635,11 @@ extension AuditReport {
     public var blockedSentence: String {
         let scanned = worthALook.contains { $0.rule == "port-scan" }
         if scanned {
-            return "Someone on the internet tried to get into your Mac (\(Rules.plural(refusedIn, "try", "tries"))). "
+            return "Someone on the internet tried to get into your Mac (\(Wording.plural(refusedIn, "try", "tries"))). "
                 + "Tidegate blocked every one, so there is nothing to do about that."
         }
         if refusedIn > 0 {
-            return "Tidegate turned away \(Rules.plural(refusedIn, "attempt", "attempts")) from the "
+            return "Tidegate turned away \(Wording.plural(refusedIn, "attempt", "attempts")) from the "
                 + "internet to reach your Mac. That is normal background noise."
         }
         return "Nothing from the internet tried to reach your Mac."
@@ -749,8 +745,8 @@ extension AuditReport {
     public static func duration(_ seconds: Double) -> String {
         let minutes = Int((seconds / 60).rounded())
         let hours = minutes / 60, rest = minutes % 60
-        let hourText = Rules.plural(hours, "hour", "hours")
-        let minuteText = Rules.plural(rest, "minute", "minutes")
+        let hourText = Wording.plural(hours, "hour", "hours")
+        let minuteText = Wording.plural(rest, "minute", "minutes")
         if hours == 0 { return minuteText }
         return rest == 0 ? hourText : "\(hourText) \(minuteText)"
     }

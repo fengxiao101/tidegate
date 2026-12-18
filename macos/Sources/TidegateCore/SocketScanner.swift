@@ -140,18 +140,15 @@ public enum SocketScanner {
     private static func address(
         _ value: in_sockinfo.__Unnamed_union_insi_faddr, isIPv4: Bool
     ) -> String? {
-        var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
-        var copy = value
-        let ok: Bool = withUnsafePointer(to: &copy) { pointer in
+        let bytes: [UInt8] = withUnsafePointer(to: value) { pointer in
             if isIPv4 {
-                var v4 = pointer.withMemoryRebound(to: in4in6_addr.self, capacity: 1) { $0.pointee.i46a_addr4 }
-                return inet_ntop(AF_INET, &v4, &buffer, socklen_t(buffer.count)) != nil
+                let v4 = pointer.withMemoryRebound(to: in4in6_addr.self, capacity: 1) { $0.pointee.i46a_addr4 }
+                return withUnsafeBytes(of: v4) { Array($0) }
             }
-            var v6 = pointer.withMemoryRebound(to: in6_addr.self, capacity: 1) { $0.pointee }
-            return inet_ntop(AF_INET6, &v6, &buffer, socklen_t(buffer.count)) != nil
+            let v6 = pointer.withMemoryRebound(to: in6_addr.self, capacity: 1) { $0.pointee }
+            return withUnsafeBytes(of: v6) { Array($0) }
         }
-        guard ok else { return nil }
-        return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        return Address.text(bytes)
     }
 }
 

@@ -18,12 +18,38 @@ public enum AtomicFile {
         public let description: String
     }
 
+    /// How a JSON file spells its dates. Fixed per file: changing it would
+    /// make every file already on disk unreadable.
+    public enum Dates: Sendable {
+        /// Foundation's default, seconds since 2001: the settings files.
+        case reference
+        /// ISO 8601 text: the status file and the quick-pause request.
+        case iso8601
+    }
+
     /// `value` as readable JSON (indented, keys sorted, ending in a newline),
     /// written atomically: for the small settings files root keeps.
-    public static func writeJSON<Value: Encodable>(_ value: Value, to path: String, mode: mode_t) throws {
+    public static func writeJSON<Value: Encodable>(_ value: Value, to path: String, mode: mode_t,
+                                                   dates: Dates = .reference) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if dates == .iso8601 { encoder.dateEncodingStrategy = .iso8601 }
         try write(String(decoding: try encoder.encode(value), as: UTF8.self) + "\n", to: path, mode: mode)
+    }
+
+    /// What writeJSON wrote; nil if it is missing or unreadable.
+    public static func readJSON<Value: Decodable>(_ type: Value.Type, from path: String,
+                                                  dates: Dates = .reference) -> Value? {
+        guard let data = FileManager.default.contents(atPath: path) else { return nil }
+        return try? decode(type, from: data, dates: dates)
+    }
+
+    /// For a caller that reads the bytes itself, or must say why they failed.
+    public static func decode<Value: Decodable>(_ type: Value.Type, from data: Data,
+                                                dates: Dates = .reference) throws -> Value {
+        let decoder = JSONDecoder()
+        if dates == .iso8601 { decoder.dateDecodingStrategy = .iso8601 }
+        return try decoder.decode(type, from: data)
     }
 
     /// Write `text` to `path`, replacing whatever is there, atomically.
@@ -85,8 +111,10 @@ public enum AtomicFile {
             throw WriteError(description: "could not rename onto \(path): \(message)")
         }
     }
+}
 
-    private static func errnoText() -> String {
-        String(cString: strerror(errno))
-    }
+/// The C library's words for the last failed call. Read it before any other
+/// system call (close, unlink), which may overwrite errno.
+func errnoText() -> String {
+    String(cString: strerror(errno))
 }

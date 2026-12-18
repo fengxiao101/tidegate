@@ -75,8 +75,7 @@ final class StoppedProgramsTests: XCTestCase {
     }
 
     func testTheListSurvivesARestart() throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("stopped-\(UUID()).json").path
-        defer { try? FileManager.default.removeItem(atPath: file) }
+        let file = try temporaryPath("stopped.json")
         StoppedPrograms(path: file).note([outcome(helper, allowed: false)], wouldHave: true, now: start, pathOf: path)
         XCTAssertEqual(StoppedPrograms(path: file).list.map(\.family), [helper.family])
     }

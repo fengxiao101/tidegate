@@ -130,12 +130,17 @@ private func document() -> [String: Any] { [
 private let mondayTenAM = Date(timeIntervalSince1970: 1796637600)  // Mon 2026-12-07 10:00Z
 private let mondayOnePM = Date(timeIntervalSince1970: 1796648400)  // Mon 2026-12-07 13:00Z
 
+/// The agent most tests here need: the shared document, as the laptop.
+private func agent(_ pfctl: FakePfctl, client: String = "laptop", ledger: Ledger? = nil) throws -> MacAgent {
+    try MacAgent(policy: try Policy.parse(document()), clientKey: client, pfctl: pfctl, ledger: ledger)
+}
+
+private extension XCTestCase {
+    /// An empty ledger of this test's own.
+    func temporaryLedger() throws -> Ledger { Ledger(path: try temporaryPath("audit.jsonl")) }
+}
+
 final class MacAgentTests: XCTestCase {
-    private func agent(_ pfctl: FakePfctl, client: String = "laptop") throws -> MacAgent {
-        try MacAgent(
-            policy: try Policy.parse(document()), clientKey: client, pfctl: pfctl
-        )
-    }
 
     func testTheFixedInstantsAreTheTimesTheNamesClaim() throws {
         // Guards the rest of the file: a wrong epoch here would make every
@@ -456,10 +461,8 @@ final class MacAgentTests: XCTestCase {
     func testAPolicyAnyoneCanEditIsAFailure() throws {
         // A policy the blocked person can rewrite is an unlock with no
         // password, no wait and no record.
-        let ours = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("policy.\(UUID().uuidString).json")
+        let ours = try temporaryDirectory().appendingPathComponent("policy.json")
         try "{}".write(to: ours, atomically: true, encoding: .utf8)
-        defer { try? FileManager.default.removeItem(at: ours) }
 
         let subject = try MacAgent(
             policy: try Policy.parse(document()), clientKey: "laptop",
@@ -499,9 +502,6 @@ final class MacAgentTests: XCTestCase {
 }
 
 final class SelfTestTests: XCTestCase {
-    private func agent(_ pfctl: FakePfctl) throws -> MacAgent {
-        try MacAgent(policy: try Policy.parse(document()), clientKey: "laptop", pfctl: pfctl)
-    }
 
     /// Unreachable targets throughout, so "already offline" is the state.
     private let blackhole = [ProbeTarget(host: "192.0.2.1", port: 443, label: "blackhole")]
@@ -535,7 +535,7 @@ final class SelfTestTests: XCTestCase {
             }
         }
         let here = [ProbeTarget(host: "127.0.0.1", port: UInt16(bigEndian: address.sin_port), label: "here")]
-        let lease = NSTemporaryDirectory() + "lease-\(UUID().uuidString).json"
+        let lease = try temporaryPath("lease.json")
         let pfctl = FakePfctl()
         var heldDuringRestore = false
         _ = try SelfTest(agent: try agent(pfctl), targets: here, timeout: 1, leasePath: lease)
@@ -554,7 +554,7 @@ final class SelfTestTests: XCTestCase {
         // before: up; during: down; after: down twice, then up.
         var answers = [true, false, false, false, true]
         var surveys = 0
-        let lease = NSTemporaryDirectory() + "lease-\(UUID().uuidString).json"
+        let lease = try temporaryPath("lease.json")
         var heldWhenWoken = true
         let test = SelfTest(agent: try agent(FakePfctl()), targets: [target], timeout: 1,
                             leasePath: lease, probe: { targets, _ in
@@ -571,8 +571,7 @@ final class SelfTestTests: XCTestCase {
 
     func testALeaseIsHonouredOnlyWithinItsBounds() throws {
         // A killed test must not keep the daemon away for long.
-        let lease = NSTemporaryDirectory() + "lease-\(UUID().uuidString).json"
-        defer { SelfTestLease.release(path: lease) }
+        let lease = try temporaryPath("lease.json")
         let now = Date()
         XCTAssertFalse(SelfTestLease.isHeld(at: now, path: lease), "no file")
         try SelfTestLease.take(until: now.addingTimeInterval(60), path: lease)
@@ -596,11 +595,6 @@ final class SelfTestTests: XCTestCase {
 // MARK: - Carrying on when something is taken away
 
 final class ResilienceOfEnforcementTests: XCTestCase {
-    private func agent(_ pfctl: FakePfctl) throws -> MacAgent {
-        try MacAgent(
-            policy: try Policy.parse(document()), clientKey: "laptop", pfctl: pfctl
-        )
-    }
 
     // MARK: no policy
 
@@ -804,19 +798,6 @@ final class ResilienceOfEnforcementTests: XCTestCase {
 /// behind. Measured on the box in a container: the flush gives internet
 /// immediately, the block returns within one tick, and nothing was recorded.
 final class TamperingWithTheAnchorTests: XCTestCase {
-    private func temporaryLedger() -> (Ledger, String) {
-        let path = FileManager.default.temporaryDirectory
-            .appendingPathComponent("gk-tamper-\(UUID().uuidString).jsonl").path
-        return (Ledger(path: path), path)
-    }
-
-    private func agent(_ pfctl: FakePfctl, ledger: Ledger) throws -> MacAgent {
-        try MacAgent(
-            policy: try Policy.parse(document()), clientKey: "laptop",
-            pfctl: pfctl, ledger: ledger
-        )
-    }
-
     /// A ruleset with real rules in it, as a blocked period writes down.
     private func blockingRuleset() throws -> String {
         let policy = try Policy.parse(document())
@@ -826,8 +807,7 @@ final class TamperingWithTheAnchorTests: XCTestCase {
     }
 
     func testAnEmptiedAnchorIsNoticedAndRecorded() throws {
-        let (ledger, path) = temporaryLedger()
-        defer { try? FileManager.default.removeItem(atPath: path) }
+        let ledger = try temporaryLedger()
         let pfctl = FakePfctl()
         pfctl.persisted = [try blockingRuleset()]   // we wrote rules down
         pfctl.anchorLoaded = ""                     // pf reports none loaded
@@ -841,8 +821,7 @@ final class TamperingWithTheAnchorTests: XCTestCase {
     func testAReplacedAnchorIsNoticedAndRecorded() throws {
         // E4: someone loads their own rules into our anchor, say the same
         // ones without the final block.
-        let (ledger, path) = temporaryLedger()
-        defer { try? FileManager.default.removeItem(atPath: path) }
+        let ledger = try temporaryLedger()
         let pfctl = FakePfctl()
         let text = try blockingRuleset()
         pfctl.persisted = [text]
@@ -859,8 +838,7 @@ final class TamperingWithTheAnchorTests: XCTestCase {
         // If pf's live listing ever differs from its printed form for some
         // reason of its own, every tick would see a "replacement": the
         // ledger must not fill with them.
-        let (ledger, path) = temporaryLedger()
-        defer { try? FileManager.default.removeItem(atPath: path) }
+        let ledger = try temporaryLedger()
         let pfctl = FakePfctl()
         let text = try blockingRuleset()
         pfctl.persisted = [text]
@@ -875,8 +853,7 @@ final class TamperingWithTheAnchorTests: XCTestCase {
     func testAnOrdinaryTickNoticesNothing() throws {
         // Runs every tick forever, so a false positive would fill the ledger
         // with alarms and teach the owner to ignore it.
-        let (ledger, path) = temporaryLedger()
-        defer { try? FileManager.default.removeItem(atPath: path) }
+        let ledger = try temporaryLedger()
         let pfctl = FakePfctl()
         let text = try blockingRuleset()
         pfctl.persisted = [text]
@@ -892,8 +869,7 @@ final class TamperingWithTheAnchorTests: XCTestCase {
         // In allow mode our ruleset is comments only, so an empty anchor is
         // correct. This is the case that makes the check compare against the
         // PERSISTED file rather than against what we are about to load.
-        let (ledger, path) = temporaryLedger()
-        defer { try? FileManager.default.removeItem(atPath: path) }
+        let ledger = try temporaryLedger()
         let policy = try Policy.parse(document())
         let allowText = PfRuleset.build(policy: policy, mode: .allow, note: nil)
         XCTAssertTrue(PfRuleset.ruleLines(allowText).isEmpty, "premise: allow has no rules")
@@ -911,8 +887,7 @@ final class TamperingWithTheAnchorTests: XCTestCase {
     func testAFreshInstallIsNotTreatedAsTampering() throws {
         // Nothing persisted yet: the anchor is empty because we have never
         // written anything, not because anyone removed it.
-        let (ledger, path) = temporaryLedger()
-        defer { try? FileManager.default.removeItem(atPath: path) }
+        let ledger = try temporaryLedger()
         let pfctl = FakePfctl()
         pfctl.persisted = []
         pfctl.anchorLoaded = ""
@@ -926,8 +901,7 @@ final class TamperingWithTheAnchorTests: XCTestCase {
     func testDoctorReportsTheCountAndDoesNotCallItAFailure() throws {
         // A check nothing calls does not exist, and a FAIL here would be
         // wrong: the rules are back by the time anyone reads it.
-        let (ledger, path) = temporaryLedger()
-        defer { try? FileManager.default.removeItem(atPath: path) }
+        let ledger = try temporaryLedger()
         ledger.record(LedgerEvent.enforcementRestored)
         ledger.record(LedgerEvent.enforcementRestored)
 
@@ -944,8 +918,7 @@ final class TamperingWithTheAnchorTests: XCTestCase {
         // pf being off is its own, louder problem, and `pfctl -d` leaves the
         // anchor unreadable rather than empty. Reporting both would describe
         // one fault as two.
-        let (ledger, path) = temporaryLedger()
-        defer { try? FileManager.default.removeItem(atPath: path) }
+        let ledger = try temporaryLedger()
         let pfctl = FakePfctl()
         pfctl.persisted = [try blockingRuleset()]
         pfctl.anchorLoaded = ""
@@ -1007,19 +980,12 @@ final class AFutureHeartbeatIsNotFreshTests: XCTestCase {
 /// the daemon ticks every 30 seconds, and a line per tick would bury the
 /// events that matter.
 final class FailingClosedIsRecordedTests: XCTestCase {
-    private func ledger() -> Ledger {
-        let file = FileManager.default.temporaryDirectory
-            .appendingPathComponent("tidegate-ledger-\(UUID().uuidString).jsonl")
-        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
-        return Ledger(path: file.path)
-    }
-
     private func failures(_ ledger: Ledger) -> [[String: Any]] {
         ledger.records().filter { $0["kind"] as? String == LedgerEvent.failedClosed }
     }
 
     func testAnUnreadablePolicyIsRecordedOnceWhileItLasts() throws {
-        let ledger = ledger()
+        let ledger = try temporaryLedger()
         let pfctl = FakePfctl()
         try MacAgent.failClosed(pfctl: pfctl, ledger: ledger, reason: "policy unreadable")
         try MacAgent.failClosed(pfctl: pfctl, ledger: ledger, reason: "policy unreadable")
@@ -1028,28 +994,26 @@ final class FailingClosedIsRecordedTests: XCTestCase {
     }
 
     func testAFailedApplyIsRecordedOnceWhileItLasts() throws {
-        let ledger = ledger()
+        let ledger = try temporaryLedger()
         let pfctl = FakePfctl()
-        let agent = try MacAgent(policy: try Policy.parse(document()), clientKey: "laptop",
-                                 pfctl: pfctl, ledger: ledger)
+        let subject = try agent(pfctl, ledger: ledger)
         for _ in 0..<2 {
             pfctl.failLoads = 1   // the intended rules fail; the panic rules load
-            let applied = try agent.apply(at: mondayTenAM, commit: true)
+            let applied = try subject.apply(at: mondayTenAM, commit: true)
             XCTAssertNotNil(applied.panickedWith)
         }
         XCTAssertEqual(failures(ledger).count, 1)
     }
 
     func testARecoveryThenAnotherFailureIsRecordedAgain() throws {
-        let ledger = ledger()
+        let ledger = try temporaryLedger()
         let pfctl = FakePfctl()
-        let agent = try MacAgent(policy: try Policy.parse(document()), clientKey: "laptop",
-                                 pfctl: pfctl, ledger: ledger)
+        let subject = try agent(pfctl, ledger: ledger)
         pfctl.failLoads = 1
-        _ = try agent.apply(at: mondayTenAM, commit: true)
-        _ = try agent.apply(at: mondayTenAM, commit: true)   // recovers
+        _ = try subject.apply(at: mondayTenAM, commit: true)
+        _ = try subject.apply(at: mondayTenAM, commit: true)   // recovers
         pfctl.failLoads = 1
-        _ = try agent.apply(at: mondayTenAM, commit: true)
+        _ = try subject.apply(at: mondayTenAM, commit: true)
         XCTAssertEqual(failures(ledger).count, 2)
     }
 }

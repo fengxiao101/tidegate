@@ -54,3 +54,20 @@ struct PolicyFixtureError: Error, CustomStringConvertible {
     let description: String
     init(_ description: String) { self.description = description }
 }
+
+extension XCTestCase {
+    /// A new, empty directory of this test's own, removed when the test ends
+    /// (pass or fail). Callable from setUp too.
+    func temporaryDirectory() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tidegate-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        return directory
+    }
+
+    /// A path in a directory of this test's own; nothing is created there.
+    func temporaryPath(_ name: String) throws -> String {
+        try temporaryDirectory().appendingPathComponent(name).path
+    }
+}

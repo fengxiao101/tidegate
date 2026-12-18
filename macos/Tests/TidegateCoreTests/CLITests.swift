@@ -17,10 +17,7 @@ final class CLITests: XCTestCase {
     private var dir: URL!
 
     override func setUpWithError() throws {
-        dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("tidegate-cli-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        addTeardownBlock { [dir] in try? FileManager.default.removeItem(at: dir!) }
+        dir = try temporaryDirectory()
     }
 
     private func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
