@@ -96,7 +96,7 @@ enum MenuSnapshots {
             simpleSummary: narrated(report, technical: false),
             technicalSummary: narrated(report, technical: true)
         ))
-        save(ReportView().environmentObject(reports).frame(width: 720, height: 600)
+        save(ReportView().environmentObject(reports).frame(width: 720, height: 820)
                 .background(Color(nsColor: .windowBackgroundColor)),
              as: "9-daily-report", in: directory)
         save(CheckView(checks: sampleChecks(), checkedAt: Date()).frame(width: 460)

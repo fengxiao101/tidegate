@@ -56,10 +56,10 @@ demo: all it does is knock on a website.
 </tr>
 </table>
 
-<img src="docs/images/daily-report.png" alt="The daily report: the day and what it comes to, three numbers, then cards for what to check, what was blocked and an AI summary">
+<img src="docs/images/daily-report.png" alt="The daily report: the day and what it comes to, four number tiles, what to check with an icon per fact, a bar chart of who went online, and a folded AI summary">
 
-The daily report, one click from the menu. The AI summary at the end is
-written on the Mac by Apple's on-device model, and labelled as AI.
+The daily report, one click from the menu. The AI summary, folded at the
+end, is written on the Mac by Apple's on-device model, and labelled as AI.
 
 These pictures are drawn by the app's own interface code with sample data
 (`TidegateMenuBar --snapshot`); the report's summary is the real on-device

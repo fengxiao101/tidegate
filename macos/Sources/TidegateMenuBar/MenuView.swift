@@ -33,14 +33,11 @@ struct TidegateMenu: View {
         case .needsSetup:
             SetupView()
         case .available:
-            Explainer("Turn it on to keep programs you are not using off the internet. "
-                      + "Everything you use keeps working.")
             ReportButton()
         case .pausing, .resuming:
             EmptyView()
         case .quickPause:
             WideButton(title: "Back Online", action: model.resume)
-            Explainer("Your local network (printers, shared folders) still works.")
         case .scheduledOrLocked:
             Explainer("A schedule owns this block. It ends on its own.")
         case .protected:
@@ -182,7 +179,7 @@ extension MenuBarModel {
             if let until = watchUntil { "Starts blocking \(until.formatted(.dateTime.month(.abbreviated).day()))" }
             else if strict { "Strict: opens only when needed" }
             else if open { "Open for what you're using" }
-            else { "Closed while you're away" }
+            else { "Closed while away" }
         case .notResponding: "The service did not answer"
         case .problem: "It cannot confirm it is working"
         }
@@ -200,17 +197,16 @@ private struct StoppedSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(model.watchUntil == nil ? "Stopped recently" : "Would have stopped")
-                .font(.subheadline.weight(.semibold))
+            HStack(spacing: 6) {
+                Text(model.watchUntil == nil ? "Stopped recently" : "Would have stopped")
+                    .font(.subheadline.weight(.semibold))
+                if !model.stopped.isEmpty { CountBubble(count: model.stopped.count, tint: .secondary) }
+            }
             if model.stopped.isEmpty {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Nothing stopped yet").font(.callout)
-                        Text("If something isn't working, look here first.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
+                Label("Nothing stopped yet", systemImage: "checkmark.circle.fill")
+                    .font(.callout)
+                    .symbolRenderingMode(.multicolor)
+                    .help("If something isn't working, look here first.")
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(model.stopped.prefix(shown).enumerated()), id: \.element.family) { index, program in
@@ -241,18 +237,18 @@ private struct StoppedRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: kind.symbol)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(kind.tint)
-                .frame(width: 26, height: 26)
-                .background(kind.tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
-                .accessibilityHidden(true)
+            icon
             VStack(alignment: .leading, spacing: 1) {
                 Text(program.name).font(.callout.weight(.medium)).lineLimit(1)
-                Text(kind.words).font(.caption).foregroundStyle(kind.wordsStyle)
-                Text(tries).font(.caption).foregroundStyle(.secondary)
+                Label(kind.words, systemImage: kind.badge)
+                    .font(.caption)
+                    .foregroundStyle(kind.wordsStyle)
+                    .labelStyle(TightLabel())
             }
             Spacer(minLength: 4)
+            CountBubble(count: program.count, tint: kind.wordsStyle)
+                .help(tries)
+                .accessibilityLabel(tries)
             if program.allowable {
                 Button("Allow") { model.allow(program) }
                     .controlSize(.small)
@@ -272,6 +268,27 @@ private struct StoppedRow: View {
         .padding(.vertical, 7)
     }
 
+    /// The app's own icon when macOS knows it (only a signed program's
+    /// identifier is a bundle ID), else a symbol in its maker's colour.
+    @ViewBuilder
+    private var icon: some View {
+        let known = program.allowable
+            ? NSWorkspace.shared.urlForApplication(withBundleIdentifier: program.identifier) : nil
+        Group {
+            if let known {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: known.path)).resizable()
+            } else {
+                Image(systemName: kind.symbol)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(kind.tint)
+                    .frame(width: 26, height: 26)
+                    .background(kind.tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
+            }
+        }
+        .frame(width: 26, height: 26)
+        .accessibilityHidden(true)
+    }
+
     private var tries: String {
         let times = program.count == 1 ? "Tried once" : "Tried \(program.count) times"
         return "\(times), last at \(program.last.formatted(date: .omitted, time: .shortened))"
@@ -279,28 +296,42 @@ private struct StoppedRow: View {
 
     private var kind: Kind { Kind(program) }
 
-    /// What a person needs to know about who made it, in a few words.
+    /// Who made it, in a few words and a badge: the fact that decides what
+    /// to do about it.
     private struct Kind {
         let symbol: String
+        let badge: String
         let tint: Color
         let words: String
         /// Stays blocked reads in its colour; waiting is ordinary.
         var wordsStyle: Color { tint == .secondary ? .secondary : tint }
 
         init(_ program: StoppedProgram) {
+            let maker: String
+            let outcome: String?
             if program.allowable {
-                (symbol, tint, words) = ("app.badge.checkmark", .blue, "Known maker")
+                (symbol, badge, tint, maker, outcome) = ("app.badge.checkmark", "checkmark.seal.fill", .blue,
+                                                         "Known maker", nil)
             } else if program.family.hasPrefix("apple:") {
                 // Said the same of macOS's location service as of curl,
                 // until the demo recording (docs/09 A12).
                 switch program.generalTool {
-                case false?: (symbol, tint, words) = ("apple.logo", .secondary, "Part of macOS: waits until you're back")
-                case true?: (symbol, tint, words) = ("terminal", .orange, "Built-in tool: stays blocked")
-                case nil: (symbol, tint, words) = ("apple.logo", .orange, "Built into macOS: stays blocked")
+                case false?:
+                    (symbol, badge, tint, maker, outcome) = ("apple.logo", "clock.fill", .secondary,
+                                                             "Part of macOS", "waits for you")
+                case true?:
+                    (symbol, badge, tint, maker, outcome) = ("terminal", "hand.raised.fill", .orange,
+                                                             "Built-in tool", "blocked")
+                case nil:
+                    (symbol, badge, tint, maker, outcome) = ("apple.logo", "hand.raised.fill", .orange,
+                                                             "macOS", "blocked")
                 }
             } else {
-                (symbol, tint, words) = ("questionmark.app.dashed", .red, "Unknown maker: stays blocked")
+                (symbol, badge, tint, maker, outcome) = ("questionmark.app.dashed", "questionmark.diamond.fill",
+                                                         .red, "Unknown maker", "blocked")
             }
+            // The first week blocks nothing, so it must not say "blocked".
+            words = program.wouldHave ? maker : [maker, outcome].compactMap { $0 }.joined(separator: " · ")
         }
     }
 }
@@ -312,8 +343,8 @@ private struct WatchCard: View {
     @EnvironmentObject private var model: MenuBarModel
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("Your first week: Tidegate notes what it would stop, so you can allow "
-                  + "what you need before it blocks anything.", systemImage: "eye")
+            Label("First week: noting what it would stop, so you can allow what you need.",
+                  systemImage: "eye")
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
             Button("Start Protecting Now", action: model.protectNow)
@@ -419,13 +450,11 @@ private struct SetupView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Explainer("Tidegate keeps programs you are not using off the internet. It needs a "
-                      + "small background service, installed with your password once.")
             WideButton(title: model.adminRunning == .setUp ? "Setting up and testing…" : "Set Up Tidegate",
                        busy: model.adminRunning == .setUp, action: model.setUpService)
                 .disabled(model.adminRunning != nil)
-            Explainer("It pauses the internet for a few seconds to prove the block works. "
-                      + "If that fails, everything is removed again.")
+            Explainer("Needs your password once. It tests the block, and undoes "
+                      + "everything if the test fails.")
         }
     }
 }
@@ -462,6 +491,31 @@ private struct MainSwitch: ToggleStyle {
         .buttonStyle(.plain)
         .accessibilityAddTraits(.isToggle)
         .accessibilityValue(configuration.isOn ? "On" : "Off")
+    }
+}
+
+/// A number in a pill: how many times, or how many programs.
+private struct CountBubble: View {
+    let count: Int
+    let tint: Color
+
+    var body: some View {
+        Text(count >= 1000 ? "999+" : "\(count)")
+            .font(.caption.weight(.semibold).monospacedDigit())
+            .foregroundStyle(tint)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(tint.opacity(0.15), in: Capsule())
+    }
+}
+
+/// Icon and words closer together than a standard Label.
+private struct TightLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 3) {
+            configuration.icon.imageScale(.small)
+            configuration.title
+        }
     }
 }
 

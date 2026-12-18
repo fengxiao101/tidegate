@@ -12,6 +12,7 @@
 // Refused, the report still waits in the menu ("Daily report").
 
 import AppKit
+import Charts
 import SwiftUI
 import TidegateCore
 import UserNotifications
@@ -264,15 +265,16 @@ struct ReportView: View {
             } else {
                 numbers(report)
                 toCheck(report)
-                Card(tint: .green, symbol: "shield.lefthalf.filled", title: "Blocked for you") {
-                    Text(report.blockedSentence)
-                }
+                Label(report.blockedSentence, systemImage: "shield.lefthalf.filled")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !report.programs.isEmpty { ProgramChart(rows: report.programs) }
                 if !report.goodToKnow.isEmpty {
-                    Card(tint: .blue, symbol: "info.circle", title: "Good to know") {
+                    Folded(title: "Good to know", symbol: "lightbulb") {
                         ForEach(report.goodToKnow.prefix(3), id: \.self) { Text($0) }
                     }
                 }
-                // Last: it retells the cards above, which are what count.
+                // Last and folded: it retells what is above, which is what counts.
                 summary(delivered.simpleSummary)
             }
         }
@@ -316,11 +318,24 @@ struct ReportView: View {
 
     private func numbers(_ report: AuditReport) -> some View {
         HStack(spacing: 10) {
-            Tile(value: AuditReport.duration(report.secondsOn), label: "Tidegate was on")
-            Tile(value: "\(report.percentClosed)%", label: "of that, closed to programs you weren't using")
-            Tile(value: "\(report.refusedOut)", label: report.refusedOut == 1 ? "connection stopped"
-                                                                             : "connections stopped")
+            Tile(symbol: "clock.fill", tint: .blue, value: Self.short(report.secondsOn), label: "On")
+                .help("Tidegate was on for \(AuditReport.duration(report.secondsOn))")
+            Tile(ring: Double(report.percentClosed) / 100, tint: .green,
+                 value: "\(report.percentClosed)%", label: "Closed")
+                .help("Closed to programs you weren't using for \(AuditReport.duration(report.secondsClosed))")
+            Tile(symbol: "hand.raised.fill", tint: .red, value: "\(report.refusedOut)", label: "Stopped going out")
+            Tile(symbol: "shield.lefthalf.filled", tint: .orange, value: "\(report.refusedIn)",
+                 label: "Blocked coming in")
+                .help(report.blockedSentence)
         }
+    }
+
+    /// "9h 30m": AuditReport.duration's words are too long for a tile.
+    private static func short(_ seconds: Double) -> String {
+        let minutes = Int((seconds / 60).rounded())
+        if minutes < 60 { return "\(minutes)m" }
+        let rest = minutes % 60
+        return rest == 0 ? "\(minutes / 60)h" : "\(minutes / 60)h \(rest)m"
     }
 
     @ViewBuilder
@@ -332,16 +347,37 @@ struct ReportView: View {
             }
         } else {
             Card(tint: .orange, symbol: "exclamationmark.triangle", title: "Please check") {
-                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    VStack(alignment: .leading, spacing: 3) {
+                ForEach(Array(report.toCheckFindings.enumerated()), id: \.offset) { _, item in
+                    VStack(alignment: .leading, spacing: 5) {
                         if let subject = item.subject {
                             Text(subject).fontWeight(.semibold)
                         }
-                        ForEach(item.facts, id: \.self) { Text($0).foregroundStyle(.secondary) }
+                        ForEach(item.findings.compactMap(\.everyday), id: \.self) { fact in
+                            let look = Self.look(of: item.findings.first { $0.everyday == fact }?.rule)
+                            Label {
+                                Text(fact)
+                            } icon: {
+                                Image(systemName: look.symbol).foregroundStyle(look.tint)
+                            }
+                        }
                     }
                 }
-                Text(AuditReport.checkAdvice).font(.callout).foregroundStyle(.secondary)
+                Label(AuditReport.checkAdvice, systemImage: "person.2.fill")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
+        }
+    }
+
+    /// An icon for each kind of finding, so the facts read at a glance.
+    private static func look(of rule: String?) -> (symbol: String, tint: Color) {
+        switch rule {
+        case "unsigned-online": ("questionmark.diamond.fill", .red)
+        case "refused": ("hand.raised.fill", .red)
+        case "general-tool-online": ("terminal.fill", .orange)
+        case "own-name-lookups": ("eye.slash.fill", .orange)
+        case "unusual-port": ("point.3.connected.trianglepath.dotted", .orange)
+        default: ("exclamationmark.circle.fill", .orange)
         }
     }
 
@@ -350,9 +386,10 @@ struct ReportView: View {
     private func summary(_ narration: Narration) -> some View {
         switch narration {
         case .written(let paragraph):
-            Card(tint: .purple, symbol: "sparkles", title: "Summary by Apple Intelligence, on this Mac") {
+            Folded(title: "Summary by Apple Intelligence", symbol: "sparkles") {
                 Text(paragraph)
-                Text("Written by AI, which can make mistakes. The rest of this report is what counts.")
+                Text("Written by AI on this Mac, which can make mistakes. The rest of this report is "
+                     + "what counts.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         case .unavailable(let reason):
@@ -407,19 +444,104 @@ private struct Card<Content: View>: View {
     }
 }
 
-/// One number and what it counts.
+/// One number, what it counts, and an icon or a ring.
 private struct Tile: View {
+    var symbol: String? = nil
+    /// 0...1: drawn as a ring instead of an icon.
+    var ring: Double? = nil
+    let tint: Color
     let value: String
     let label: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(value).font(.title3.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
-            Text(label).font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 10) {
+            mark
+            VStack(alignment: .leading, spacing: 1) {
+                Text(value).font(.title2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.6)
+                Text(label).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer(minLength: 0)
         }
         .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 72, alignment: .topLeading)
-        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
+        .frame(maxWidth: .infinity, minHeight: 68)
+        .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var mark: some View {
+        if let ring {
+            ZStack {
+                Circle().stroke(tint.opacity(0.2), lineWidth: 5)
+                Circle().trim(from: 0, to: ring)
+                    .stroke(tint, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            .frame(width: 30, height: 30)
+        } else if let symbol {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(tint.gradient, in: Circle())
+        }
+    }
+}
+
+/// Who went online, as bars: let through and stopped, busiest first.
+private struct ProgramChart: View {
+    let rows: [AuditReport.ProgramRow]
+    /// More bars than this crowd the window; the technical version has all.
+    private let shown = 6
+
+    private var busiest: [AuditReport.ProgramRow] {
+        Array(rows.sorted { $0.connections + $0.refused > $1.connections + $1.refused }.prefix(shown))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Who went online", systemImage: "chart.bar.fill").font(.headline)
+            Chart {
+                ForEach(busiest, id: \.program.name) { row in
+                    BarMark(x: .value("Connections", row.connections), y: .value("Program", row.program.name))
+                        .foregroundStyle(by: .value("Outcome", "Let through"))
+                        .cornerRadius(4)
+                    BarMark(x: .value("Connections", row.refused), y: .value("Program", row.program.name))
+                        .foregroundStyle(by: .value("Outcome", "Stopped"))
+                        .cornerRadius(4)
+                }
+            }
+            .chartForegroundStyleScale(["Let through": Color.blue, "Stopped": Color.red])
+            .chartLegend(position: .top, alignment: .leading)
+            // Only the bars' lengths matter; exact numbers are in the
+            // technical version, so no grid or scale to read.
+            .chartXAxis(.hidden)
+            .chartYAxis {
+                AxisMarks(position: .leading) { _ in AxisValueLabel().font(.callout) }
+            }
+            .frame(height: CGFloat(busiest.count) * 30 + 36)
+        }
+        .padding(14)
+        .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+/// A section folded away until asked for: true, but not the first thing.
+private struct Folded<Content: View>: View {
+    let title: String
+    let symbol: String
+    @ViewBuilder let content: Content
+    @State private var open = false
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $open) {
+            VStack(alignment: .leading, spacing: 6) { content }
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 6)
+        } label: {
+            Label(title, systemImage: symbol).font(.headline)
+        }
     }
 }

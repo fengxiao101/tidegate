@@ -563,16 +563,20 @@ extension AuditReport {
     /// what it did, then anything not about one program. A port scan is not
     /// here: it was blocked, and there is nothing to do.
     public var toCheck: [(subject: String?, facts: [String])] {
+        toCheckFindings.map { item in (item.subject, item.findings.compactMap(\.everyday)) }
+    }
+
+    /// The same items with their findings, so a picture can show which
+    /// kind each sentence is (the report window gives each rule an icon).
+    public var toCheckFindings: [(subject: String?, findings: [Finding])] {
         let worrying = worthALook.filter { $0.everyday != nil && $0.rule != "port-scan" }
-        var items: [(subject: String?, facts: [String])] = []
+        var items: [(subject: String?, findings: [Finding])] = []
         for finding in worrying {
             guard let subject = finding.subject else { continue }
             if items.contains(where: { $0.subject == subject }) { continue }
-            items.append((subject, worrying.filter { $0.subject == subject }.compactMap(\.everyday)))
+            items.append((subject, worrying.filter { $0.subject == subject }))
         }
-        return items + worrying.filter { $0.subject == nil }.compactMap { finding in
-            finding.everyday.map { (nil, [$0]) }
-        }
+        return items + worrying.filter { $0.subject == nil }.map { (nil, [$0]) }
     }
 
     /// The first thing to check, in one line, for the notification.
