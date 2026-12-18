@@ -257,12 +257,12 @@ final class MenuBarModel: ObservableObject {
     /// Ask the service for "Stopped recently". Called when the menu opens.
     func loadStopped() {
         guard !isPreview else { return }
-        client.stoppedPrograms { list, failure in
+        client.stoppedPrograms(reply: { list, failure in
             Task { @MainActor in
                 if let list { self.stopped = list }
                 if let failure { self.sendError = failure }
             }
-        }
+        }, unreachable: offerPairing)
     }
 
     func allow(_ program: StoppedProgram) {
@@ -303,13 +303,19 @@ final class MenuBarModel: ObservableObject {
                 if failure != nil { self.unconfirmed = nil }
                 self.refresh()
             }
-        }, unreachable: {
-            // Not for a refusal the service sent: offering a password prompt
-            // for those would train people to approve Pair prompts.
-            Task { @MainActor in
-                self.needsPairing = FileManager.default.fileExists(atPath: InstallPaths.plist)
-            }
-        })
+        }, unreachable: offerPairing)
+    }
+
+    /// The service refused the connection itself, as it does an updated app:
+    /// offer Pair. Not for a refusal the service sent: offering a password
+    /// prompt for those would train people to approve Pair prompts.
+    /// GOTCHA: opening the menu loads the stopped list first, so that call
+    /// must offer it too. Without it an update showed only "Couldn't
+    /// communicate with a helper application" (VM, 2026-12-18).
+    private nonisolated func offerPairing() {
+        Task { @MainActor in
+            self.needsPairing = FileManager.default.fileExists(atPath: InstallPaths.plist)
+        }
     }
 
     /// Trust this copy: the installed, root-owned tidegatectl pins this

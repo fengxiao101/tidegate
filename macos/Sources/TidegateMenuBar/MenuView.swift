@@ -5,8 +5,9 @@
 // report. Everything rarer is in Settings, so the menu stays short.
 //
 // WATCH OUT: this is a menu bar *window* (MenuBarExtra .window style). It
-// keeps its views between openings, so anything that must be fresh on
-// opening reloads on didBecomeKey, not onAppear (StoppedSection).
+// keeps its views and its size between openings: anything that must be
+// fresh reloads on didBecomeKey, not onAppear (StoppedSection), and the
+// height is pinned to the content (TidegateMenu).
 
 import AppKit
 import SwiftUI
@@ -25,6 +26,11 @@ struct TidegateMenu: View {
         }
         .padding(14)
         .frame(width: 320)
+        // GOTCHA: the window grows with its content but never shrinks back
+        // on its own: after rows were removed it kept its old height, the
+        // menu floating in an empty band (VM, 2026-12-18). Pinning the
+        // height to the content's makes it follow both ways.
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder
@@ -203,7 +209,7 @@ private struct StoppedSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Text(model.watchUntil == nil ? "Stopped recently" : "Would have stopped")
+                Text(heading)
                     .font(.subheadline.weight(.semibold))
                 if !model.stopped.isEmpty { CountBubble(count: model.stopped.count, tint: .secondary) }
             }
@@ -233,6 +239,13 @@ private struct StoppedSection: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
             model.loadStopped()
         }
+    }
+
+    /// "Would have" only when every row is a first-week one: the list
+    /// outlives a reinstall, so real blocks from before can sit in it.
+    private var heading: String {
+        let onlyWatchWeek = model.watchUntil != nil && model.stopped.allSatisfy(\.wouldHave)
+        return onlyWatchWeek ? "Would have stopped" : "Stopped recently"
     }
 }
 

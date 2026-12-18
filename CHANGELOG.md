@@ -38,6 +38,19 @@ will be listed here.
   Its numbers are tiles with icons and a ring, each fact to check has an
   icon, a bar chart shows who went online, and the AI summary is folded.
 
+### Found while re-recording the demo (2026-12-18)
+
+- **An updated app is offered "Pair" as soon as the menu opens.** The
+  service trusts only the exact app it was set up with. After an update,
+  opening the menu showed only "Couldn't communicate with a helper
+  application" and no way forward.
+- **The menu should shrink back when rows go.** Removing stopped programs
+  left it at its old height, the content floating in an empty band. Its
+  height is now pinned to its content; not yet confirmed in a real menu.
+- **"Would have stopped" only when nothing in the list was really
+  stopped.** The list outlives a reinstall, so real blocks from before can
+  sit in it during the first week.
+
 ### Found while recording the demo (2026-12-17)
 
 - **"Stopped recently" now updates each time the menu opens.** It loaded

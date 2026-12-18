@@ -151,10 +151,13 @@ public final class ControlClient: @unchecked Sendable {
         call(control, reply)
     }
 
-    /// "Stopped recently", decoded; or nil and a sentence.
-    public func stoppedPrograms(reply: @escaping @Sendable ([StoppedProgram]?, String?) -> Void) {
+    /// "Stopped recently", decoded; or nil and a sentence. `unreachable` as
+    /// for `send`: this is the first call a freshly updated app makes.
+    public func stoppedPrograms(reply: @escaping @Sendable ([StoppedProgram]?, String?) -> Void,
+                                unreachable: @escaping @Sendable () -> Void = {}) {
         fetch("list", { $0.stoppedPrograms(reply: $1) },
-              decode: { try ReportJSON.decoder().decode([StoppedProgram].self, from: $0) }, reply: reply)
+              decode: { try ReportJSON.decoder().decode([StoppedProgram].self, from: $0) },
+              reply: reply, unreachable: unreachable)
     }
 
     /// One day's report, decoded; or nil and a sentence.
@@ -167,8 +170,9 @@ public final class ControlClient: @unchecked Sendable {
     private func fetch<Value>(_ what: String,
                               _ call: (TidegateControl, @escaping @Sendable (Data?, String?) -> Void) -> Void,
                               decode: @escaping @Sendable (Data) throws -> Value,
-                              reply: @escaping @Sendable (Value?, String?) -> Void) {
-        guard let control = daemon(onFailure: { reply(nil, $0) }) else { return }
+                              reply: @escaping @Sendable (Value?, String?) -> Void,
+                              unreachable: @escaping @Sendable () -> Void = {}) {
+        guard let control = daemon(onFailure: { reply(nil, $0); unreachable() }) else { return }
         call(control) { data, message in
             guard let data, let value = try? decode(data) else {
                 return reply(nil, message ?? "Tidegate's background service sent an unreadable \(what).")
