@@ -12,6 +12,11 @@ will be listed here.
   re-reads the service's status every second, and each read redrew the
   open menu even when nothing had changed, which shut the submenu. It now
   redraws only when something changed (docs/09, M14).
+- The VM proof also checks that your own download is never recorded as
+  refused (A10) and that the service itself recognises a trusted network
+  (G2). docs/09 now says what VM runs 3 to 10, the overnight soak and the
+  demo recording measured: G1, G10, G11, E1, A1, S1, S6 and W1 are
+  narrowed, and E4 is fixed.
 
 ### Checks that pass for the right reason, and less repeated code (2026-12-18)
 

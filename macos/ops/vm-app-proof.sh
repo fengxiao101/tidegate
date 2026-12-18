@@ -12,9 +12,9 @@
 # Tidegate menu app running: it tells the daemon Terminal is in front, which
 # is what makes this script's own downloads "work you started".
 #
-# Covers docs/09 E1, G1 (part), G10, A1 (part), W1 (part: the watch week,
-# Stopped recently, remote access and DHCP tables; VMs need a VM inside the VM). Writes its log, and copies the service
-# logs, beside itself.
+# Covers docs/09 E1, G1 (part), G2, G10, A1 (part), A10, W1 (part: the watch
+# week, Stopped recently, remote access and DHCP tables; VMs need a VM inside
+# the VM). Writes its log, and copies the service logs, beside itself.
 #
 # WATCH OUT: cuts this VM's internet for a few minutes. Refuses to run on real
 # hardware. Recovery: sudo /usr/local/libexec/tidegatectl pause off --commit;
@@ -276,6 +276,11 @@ expect "the report says a launchd job ran curl (A9)" grep -Eq 'run by: .*launchd
 say "   technical report saved: $REPORT"
 # Every connection's label as recorded: evidence for docs/09 A10.
 "$CTL" report json "$TODAY" > "${REPORT%.txt}.json" 2>/dev/null && chmod 644 "${REPORT%.txt}.json"
+# A10: curl tries IPv4 and IPv6 at once and uses one. The gate opened both,
+# so the unused one must not be recorded as your download refused while away.
+# Entry keys: "outbound 0|1 <program> you|background <transport> ... away|here".
+refuse "no download you started is recorded as refused while away (A10)" \
+    grep -Eq '"outbound 0 [^"]*curl[^"]* you [^"]* away"' "/var/db/tidegate/traffic/$TODAY.json"
 
 say "== 7. Stopped recently and the watch week (docs/08 §6.7)"
 expect "Stopped recently lists the launchd job's curl as stopped" \
@@ -332,6 +337,14 @@ pf_table tidegate_dhcp | grep -qF "$server" \
 expect "the Mac kept its address" has_address
 # G20: whether root sees the Wi-Fi name. Recorded, not judged: a VM has no Wi-Fi.
 say "   gate status: $("$CTL" gate status 2>&1 | grep 'this network')"
+# G2: the line above is this script's own reading. Whether the service, a
+# launchd daemon, reads the router's address too shows in its status once
+# this network is trusted: it can only match a network it can identify.
+"$CTL" gate trust --commit >/dev/null
+expect "the service recognises a trusted network (G2: it reads the router)" \
+    wait_for gate.trustedNetwork true 40
+"$CTL" gate untrust --commit >/dev/null
+expect "and stops trusting it once untrusted" wait_for gate.trustedNetwork false 40
 
 say "== 9. Strict (docs/08 §6.5): closed while you are here too"
 "$CTL" gate strict on --commit >/dev/null
