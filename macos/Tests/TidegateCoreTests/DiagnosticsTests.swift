@@ -24,6 +24,18 @@ final class DiagnosticsTests: XCTestCase {
         Dictionary(uniqueKeysWithValues: list.map { ($0.title, $0.result) })
     }
 
+    func testNotificationsTurnedOffAreNamedWithWhereToTurnThemOn() {
+        let off = Diagnostics.checks(.init(installed: true, status: status(.gate), settings: GateSettings(),
+                                           loginItem: .on, notifications: .off, now: now))
+        let line = off.first { $0.title == "Notifications" }
+        XCTAssertEqual(line?.result, .note)
+        XCTAssertTrue(line?.detail.contains("System Settings, Notifications") == true)
+        let on = Diagnostics.checks(.init(installed: true, status: status(.gate), settings: GateSettings(),
+                                          loginItem: .on, notifications: .on, now: now))
+        XCTAssertEqual(results(on)["Notifications"], .good)
+        XCTAssertNil(results(checks(status(.gate)))["Notifications"], "not asked about: no line")
+    }
+
     func testAHealthyGateIsAllGood() {
         let list = checks(status(.gate))
         XCTAssertTrue(list.allSatisfy { $0.result == .good }, "\(list)")

@@ -58,6 +58,9 @@ will be listed here.
 - **The report no longer calls an unused opening a refusal.** curl tries
   IPv4 and IPv6 at once; the gate opened both, curl used one, and the
   report counted the other as refused (docs/09, A10).
+- **Check Tidegate… says when notifications are off.** With them off,
+  the end of a pause and the daily report go unannounced without a word
+  (found in the VM).
 - **Pair is offered on opening the menu, whatever the state.** With
   Tidegate off, an updated app found out only when the switch was used.
 - **"Would have stopped" only when nothing in the list was really

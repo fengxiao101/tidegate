@@ -14,6 +14,7 @@ import AppKit
 import Combine
 import SwiftUI
 import TidegateCore
+import UserNotifications
 
 @main
 struct TidegateMenuBarApp: App {
@@ -191,11 +192,26 @@ final class MenuBarModel: ObservableObject {
     func showCheck() {
         refresh()
         loginItem = LoginItem.state
-        let inputs = Diagnostics.Inputs(
-            installed: FileManager.default.fileExists(atPath: InstallPaths.plist),
-            status: status, statusError: statusError, settings: GateSettings.load(),
-            needsPairing: needsPairing, loginItem: loginItem, now: Date())
-        checkWindow.show(Diagnostics.checks(inputs))
+        Task {
+            let notifications = await Self.notificationState()
+            let inputs = Diagnostics.Inputs(
+                installed: FileManager.default.fileExists(atPath: InstallPaths.plist),
+                status: status, statusError: statusError, settings: GateSettings.load(),
+                needsPairing: needsPairing, loginItem: loginItem, notifications: notifications, now: Date())
+            checkWindow.show(Diagnostics.checks(inputs))
+        }
+    }
+
+    /// What macOS says about Tidegate's notifications. A bare executable
+    /// (debug snapshots) has no bundle to ask about.
+    private static func notificationState() async -> Diagnostics.Notifications {
+        guard Bundle.main.bundleIdentifier != nil else { return .unknown }
+        switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
+        case .authorized, .provisional, .ephemeral: return .on
+        case .denied: return .off
+        case .notDetermined: return .notAsked
+        @unknown default: return .unknown
+        }
     }
 
     func pause(for choice: DurationChoice) {

@@ -43,6 +43,13 @@ public enum Diagnostics {
         case failed(String)
     }
 
+    /// Whether macOS lets Tidegate notify, as the menu app last asked.
+    public enum Notifications: Sendable {
+        case on, off, notAsked
+        /// Not asked about (debug snapshots): no line for it.
+        case unknown
+    }
+
     public struct Inputs: Sendable {
         public var installed: Bool
         public var status: ServiceStatus?
@@ -50,16 +57,19 @@ public enum Diagnostics {
         public var settings: GateSettings
         public var needsPairing: Bool
         public var loginItem: LoginItem
+        public var notifications: Notifications
         public var now: Date
 
         public init(installed: Bool, status: ServiceStatus?, statusError: String? = nil,
-                    settings: GateSettings, needsPairing: Bool = false, loginItem: LoginItem, now: Date) {
+                    settings: GateSettings, needsPairing: Bool = false, loginItem: LoginItem,
+                    notifications: Notifications = .unknown, now: Date) {
             self.installed = installed
             self.status = status
             self.statusError = statusError
             self.settings = settings
             self.needsPairing = needsPairing
             self.loginItem = loginItem
+            self.notifications = notifications
             self.now = now
         }
     }
@@ -87,6 +97,7 @@ public enum Diagnostics {
             checks += gateChecks(status, inputs)
         }
         checks.append(loginCheck(inputs.loginItem))
+        if let notifications = notificationsCheck(inputs.notifications) { checks.append(notifications) }
         return checks
     }
 
@@ -184,6 +195,28 @@ public enum Diagnostics {
                     + "Turn it off in the menu if you do not use them."))
         }
         return checks
+    }
+
+    /// GOTCHA: with notifications off, every notice is dropped without a
+    /// word: the end of a pause and the daily report went unannounced in
+    /// the VM (2026-12-18), and nothing in the menu said why.
+    private static func notificationsCheck(_ state: Notifications) -> DiagnosticCheck? {
+        let title = "Notifications"
+        switch state {
+        case .on:
+            return DiagnosticCheck(result: .good, title: title,
+                                   detail: "Tidegate can tell you when a pause ends and when the daily report is ready.")
+        case .notAsked:
+            return DiagnosticCheck(result: .good, title: title,
+                                   detail: "Tidegate will ask the first time it has something to tell you.")
+        case .off:
+            return DiagnosticCheck(result: .note, title: title,
+                                   detail: "Notifications are off for Tidegate, so you are not told when a pause ends "
+                                    + "or the daily report is ready. Turn them on in System Settings, Notifications, "
+                                    + "Tidegate.")
+        case .unknown:
+            return nil
+        }
     }
 
     private static func loginCheck(_ item: LoginItem) -> DiagnosticCheck {
