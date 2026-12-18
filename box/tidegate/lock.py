@@ -641,6 +641,23 @@ class LockStore:
             os.close(handle)
 
 
+#: Shown after a grant's deadline when an emergency, not a served wait, paid for
+#: it. One spelling for the CLI and the status page.
+EMERGENCY_NOTE = " (emergency)"
+
+
+@dataclass(frozen=True)
+class LockView:
+    """What the lock is doing at one instant, as the CLI and the status page
+    both show it: read once, so the two cannot describe different states."""
+
+    phase: Phase
+    #: When the phase ends (wall clock); None when idle.
+    deadline: datetime | None
+    emergencies_remaining: int
+    emergency_grant: bool
+
+
 class Lock:
     """Settings plus storage. The API callers actually use.
 
@@ -722,6 +739,13 @@ class Lock:
         with self.store.transaction() as (state, put):
             yield self._current(state, instant), put
 
+    def _commit(self, instant: Instant, step: Callable[[LockState], LockState]) -> LockState:
+        """One transition: `step` applied to the current state, then saved."""
+        with self._transaction(instant) as (state, put):
+            after = step(state)
+            put(after)
+        return after
+
     def state(self, instant: Instant | None = None) -> LockState:
         """Current state, reconciled when an instant is supplied."""
         if instant is None:
@@ -730,27 +754,21 @@ class Lock:
 
     def tick(self, instant: Instant) -> LockState:
         """Reconcile and persist. Called once per scheduler tick."""
-        with self._transaction(instant) as (state, put):
-            after = replace(reconcile(state, instant), last_seen_at=instant.wall)
-            put(after)
-        return after
+        return self._commit(
+            instant, lambda state: replace(reconcile(state, instant), last_seen_at=instant.wall))
 
     def request(
         self, instant: Instant, *, scope: frozenset[str] | None = None
     ) -> LockState:
-        with self._transaction(instant) as (state, put):
-            after = begin_request(
-                state, self.settings, instant, scope=scope,
-                restricted=self._restricted(instant),
-            )
-            put(after)
+        after = self._commit(instant, lambda state: begin_request(
+            state, self.settings, instant, scope=scope,
+            restricted=self._restricted(instant),
+        ))
         self._record(audit.UNLOCK_REQUESTED, instant, scope=scope)
         return after
 
     def confirm(self, instant: Instant) -> LockState:
-        with self._transaction(instant) as (state, put):
-            after = confirm_request(state, self.settings, instant)
-            put(after)
+        after = self._commit(instant, lambda state: confirm_request(state, self.settings, instant))
         self._record(
             audit.UNLOCK_CONFIRMED,
             instant,
@@ -760,18 +778,15 @@ class Lock:
         return after
 
     def cancel(self, instant: Instant) -> LockState:
-        with self._transaction(instant) as (state, put):
-            after = cancel_request(state, instant)
-            put(after)
+        after = self._commit(instant, lambda state: cancel_request(state, instant))
         self._record(audit.UNLOCK_CANCELLED, instant)
         return after
 
     def emergency(
         self, instant: Instant, *, scope: frozenset[str] | None = None
     ) -> LockState:
-        with self._transaction(instant) as (state, put):
-            after = spend_emergency(state, self.settings, instant, scope=scope)
-            put(after)
+        after = self._commit(
+            instant, lambda state: spend_emergency(state, self.settings, instant, scope=scope))
         # Logged here, not in the pure transition, which cannot know whether
         # this is a dry run — where it used to say "used" all the same.
         left = emergencies_left(self.settings, after)
@@ -801,6 +816,15 @@ class Lock:
         self, instant: Instant, all_clients: tuple[str, ...]
     ) -> frozenset[str]:
         return granted_clients(self.state(instant), instant, all_clients)
+
+    def view(self, instant: Instant) -> LockView:
+        state = self.state(instant)
+        return LockView(
+            phase=phase_of(state, instant),
+            deadline=deadline_of(state, instant),
+            emergencies_remaining=self.emergencies_remaining(state),
+            emergency_grant=is_emergency_grant(state, instant),
+        )
 
     def emergencies_remaining(self, state: LockState) -> int:
         # Takes a state from state(), never store.load(): only state() applies

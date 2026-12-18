@@ -46,9 +46,8 @@ class Conntrack:
 
     def addresses_of(self, policy: Policy, client_keys: frozenset[str]) -> list[str]:
         """Every address these clients are known by right now, in order."""
-        clients = [policy.clients[key] for key in sorted(client_keys)]
-        written = [s.value for c in clients for s in c.selectors if s.kind == "ip"]
-        macs = {s.value for c in clients for s in c.selectors if s.kind == "mac"}
+        written = policy.selector_values("ip", sorted(client_keys))
+        macs = set(policy.selector_values("mac", client_keys))
         seen = [n.address for n in lan.parse_neighbours(self.run_ip(["neigh", "show"]) or "")
                 if n.mac in macs]
         return list(dict.fromkeys(written + seen))

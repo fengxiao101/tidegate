@@ -1,12 +1,11 @@
 # DNS blocklist rendering tests. Pure text, so no filesystem needed.
 
-import tempfile
 import unittest
-from pathlib import Path
 
 from tidegate import dns
 from tidegate.errors import EnforcementError
 from tidegate.policy import parse
+from tests.support import temp_dir
 
 POLICY = parse(
     {
@@ -53,14 +52,10 @@ class Writer(unittest.TestCase):
     so writing the file without reloading would be a silent no-op."""
 
     def setUp(self):
-        self._dir = tempfile.TemporaryDirectory()
-        self.path = Path(self._dir.name) / "blocklist.conf"
+        self.path = temp_dir(self) / "blocklist.conf"
         # `true` stands in for a working reload; `false` for a broken one.
         # Both exist everywhere and need no dnsmasq installed.
         self.reloads = []
-
-    def tearDown(self):
-        self._dir.cleanup()
 
     def writer(self, command="true"):
         commands = ([command],)

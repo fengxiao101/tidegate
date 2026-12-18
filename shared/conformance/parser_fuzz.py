@@ -20,13 +20,9 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "box"))
-
-from tidegate.errors import PolicyError  # noqa: E402
-from tidegate.policy import parse  # noqa: E402
-
-TIDEGATECTL = ROOT / "macos/.build/debug/tidegatectl"
+from _common import TIDEGATECTL, require_tidegatectl
+from tidegate.errors import PolicyError
+from tidegate.policy import parse
 
 # Uses every field, so every field gets fuzzed.
 VALID = {
@@ -73,21 +69,24 @@ def paths(node, prefix=()):
             yield from paths(child, prefix + (index,))
 
 
-def without(document, path):
+def _copy_to_parent(document, path):
+    """A copy of `document`, and the container in it that holds `path`."""
     changed = copy.deepcopy(document)
-    target = changed
+    parent = changed
     for key in path[:-1]:
-        target = target[key]
-    del target[path[-1]]
+        parent = parent[key]
+    return changed, parent
+
+
+def without(document, path):
+    changed, parent = _copy_to_parent(document, path)
+    del parent[path[-1]]
     return changed
 
 
 def with_value(document, path, value):
-    changed = copy.deepcopy(document)
-    target = changed
-    for key in path[:-1]:
-        target = target[key]
-    target[path[-1]] = value
+    changed, parent = _copy_to_parent(document, path)
+    parent[path[-1]] = value
     return changed
 
 
@@ -134,9 +133,7 @@ def swift_verdict(document, scratch: pathlib.Path) -> str:
 
 
 def main() -> int:
-    if not TIDEGATECTL.exists():
-        print(f"build the Mac CLI first: cd macos && swift build ({TIDEGATECTL})")
-        return 2
+    require_tidegatectl()
     problems = []
     total = 0
     with tempfile.TemporaryDirectory() as tmp:

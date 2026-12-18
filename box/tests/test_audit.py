@@ -4,27 +4,22 @@
 # property that matters is that it only ever grows, and that a damaged line
 # can't hide the history around it.
 
-import logging
 import os
-import tempfile
 import unittest
 from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from tidegate import audit
+from tests.support import quiet, temp_dir
 
 T0 = datetime(2026, 12, 7, 9, 0, tzinfo=timezone.utc)
 
 
 class Recording(unittest.TestCase):
     def setUp(self):
-        self._dir = tempfile.TemporaryDirectory()
-        self.path = Path(self._dir.name) / "audit.jsonl"
+        self.path = temp_dir(self) / "audit.jsonl"
         self.log = audit.AuditLog(self.path)
-
-    def tearDown(self):
-        self._dir.cleanup()
 
     def test_records_and_reads_back(self):
         self.log.record(audit.EMERGENCY_USED, T0, used_total=1)
@@ -86,9 +81,7 @@ class CountingIsCheap(unittest.TestCase):
              b'{"at": "2026-12-14T17:24:13.950704-05:00", "kind": "unlock_cancelled"}\n')
 
     def setUp(self):
-        self._dir = tempfile.TemporaryDirectory()
-        self.addCleanup(self._dir.cleanup)
-        self.path = Path(self._dir.name) / "audit.jsonl"
+        self.path = temp_dir(self) / "audit.jsonl"
         self.log = audit.AuditLog(self.path)
 
     def test_memory_does_not_grow_with_the_file(self):
@@ -170,8 +163,7 @@ class LockWritesToTheLedger(unittest.TestCase):
         from tidegate.lock import Instant, Lock, LockStore
         from tidegate.policy import LockSettings
 
-        self._dir = tempfile.TemporaryDirectory()
-        root = Path(self._dir.name)
+        root = temp_dir(self)
         self.log = audit.AuditLog(root / "audit.jsonl")
         self.lock = Lock(
             LockSettings(unlock_delay_minutes=15, emergency_allowance=2),
@@ -180,11 +172,7 @@ class LockWritesToTheLedger(unittest.TestCase):
         )
         self.store_path = root / "lock.json"
         self.instant = Instant.at(T0, 1000.0)
-        logging.getLogger("tidegate.lock").setLevel(logging.CRITICAL)
-
-    def tearDown(self):
-        self._dir.cleanup()
-        logging.getLogger("tidegate.lock").setLevel(logging.NOTSET)
+        quiet(self, "tidegate.lock")
 
     def test_emergency_is_recorded(self):
         self.lock.emergency(self.instant)

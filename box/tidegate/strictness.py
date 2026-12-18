@@ -66,7 +66,7 @@ def _schedule_loosenings(old: Policy, new: Policy) -> list[str]:
             was, now = effective_mode(old, key, moment), effective_mode(new, key, moment)
             if now < was:
                 when = f"{WEEKDAY_NAMES[moment.weekday()]} {format_time(minute % MINUTES_PER_DAY)}"
-                found.append(f"{key}: {now.name.lower()} at {when}, where it was {was.name.lower()}")
+                found.append(f"{key}: {now.wire_name} at {when}, where it was {was.wire_name}")
                 break
     return found
 

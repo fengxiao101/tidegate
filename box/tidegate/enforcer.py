@@ -177,7 +177,7 @@ class Enforcer:
             logger.warning(
                 "our table was not in the kernel although we had loaded it. "
                 "Restored by this apply. Something on this box removed it: "
-                "`nft delete table inet tidegate`, a crash, or a reboot "
+                f"`{ruleset.RECOVERY_COMMAND}`, a crash, or a reboot "
                 "that did not re-apply before we looked"
             )
             self._record(audit.ENFORCEMENT_RESTORED, moment, blocked=sorted(blocked))
@@ -266,7 +266,7 @@ class Enforcer:
             raise EnforcementError(
                 f"could not apply rules ({reason}) and the fallback also failed "
                 f"({exc}). Network state is unknown. "
-                "Recover with: sudo nft delete table inet tidegate"
+                f"Recover with: sudo {ruleset.RECOVERY_COMMAND}"
             ) from exc
         return Result(
             moment=moment,

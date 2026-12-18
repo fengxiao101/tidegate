@@ -13,7 +13,6 @@
 
 import fcntl
 import json
-import logging
 import os
 import tempfile
 import unittest
@@ -25,15 +24,12 @@ from tidegate import audit
 from tidegate import lock as L
 from tidegate.lock import Instant, Lock, LockState, LockStore, Phase
 from tidegate.policy import LockSettings
+from tests.support import quiet_module, temp_dir
 
 
 def setUpModule():
     # Silence deliberate warnings; assertLogs overrides this where asserted.
-    logging.getLogger("tidegate.lock").setLevel(logging.CRITICAL)
-
-
-def tearDownModule():
-    logging.getLogger("tidegate.lock").setLevel(logging.NOTSET)
+    quiet_module("tidegate.lock")
 
 
 SETTINGS = LockSettings(
@@ -281,11 +277,7 @@ class Scope(unittest.TestCase):
 
 class Persistence(unittest.TestCase):
     def setUp(self):
-        self._dir = tempfile.TemporaryDirectory()
-        self.path = Path(self._dir.name) / "lock.json"
-
-    def tearDown(self):
-        self._dir.cleanup()
+        self.path = temp_dir(self) / "lock.json"
 
     def store(self):
         return LockStore(self.path)
@@ -350,11 +342,8 @@ class Persistence(unittest.TestCase):
 
 class LockFacade(unittest.TestCase):
     def setUp(self):
-        self._dir = tempfile.TemporaryDirectory()
-        self.lock = Lock(SETTINGS, LockStore(Path(self._dir.name) / "lock.json"))
-
-    def tearDown(self):
-        self._dir.cleanup()
+        self.dir = temp_dir(self)
+        self.lock = Lock(SETTINGS, LockStore(self.dir / "lock.json"))
 
     def test_full_cycle_persists_at_each_step(self):
         self.lock.request(at())
@@ -394,7 +383,7 @@ class LockFacade(unittest.TestCase):
         self.assertIsNone(self.lock.store.load().grant)
 
     def test_dry_run_store_never_writes(self):
-        path = Path(self._dir.name) / "dry.json"
+        path = self.dir / "dry.json"
         Lock(SETTINGS, LockStore(path, dry_run=True)).request(at())
         self.assertFalse(path.exists())
 
@@ -413,9 +402,8 @@ class AWaitCountsOnlyDuringABlock(unittest.TestCase):
         return frozenset({"phone"}) if wall >= self.BLOCK_STARTS else frozenset()
 
     def setUp(self):
-        self._dir = tempfile.TemporaryDirectory()
-        self.addCleanup(self._dir.cleanup)
-        self.lock = Lock(SETTINGS, LockStore(Path(self._dir.name) / "lock.json"),
+        self.dir = temp_dir(self)
+        self.lock = Lock(SETTINGS, LockStore(self.dir / "lock.json"),
                          restricted_at=self.restricted_at)
 
     def test_a_request_before_the_block_is_refused(self):
@@ -453,7 +441,7 @@ class AWaitCountsOnlyDuringABlock(unittest.TestCase):
                         "clients": {"phone": {"mac": "aa:bb:cc:dd:ee:ff"}},
                         "windows": [{"name": "night", "mode": "block_all", "days": ["everyday"],
                                      "start": "22:00", "end": "06:00"}]})
-        lock = Lock(policy.lock, LockStore(Path(self._dir.name) / "evening.json"),
+        lock = Lock(policy.lock, LockStore(self.dir / "evening.json"),
                     restricted_at=lambda wall: schedule.restricted_now(policy, wall))
         evening = datetime(2026, 12, 14, 21, 44, tzinfo=timezone.utc)
 
@@ -495,9 +483,7 @@ class Transactions(unittest.TestCase):
     """
 
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory()
-        self.path = Path(self.directory.name) / "lock.json"
-        self.addCleanup(self.directory.cleanup)
+        self.path = temp_dir(self) / "lock.json"
 
     def test_a_transaction_excludes_everyone_else_while_it_runs(self):
         # The guarantee in one assertion: while a transaction is open, another
@@ -556,13 +542,14 @@ class Transactions(unittest.TestCase):
         import inspect
 
         source = inspect.getsource(Lock)
-        for name in ("def tick", "def request", "def confirm", "def cancel",
-                     "def emergency"):
-            body = source.split(name, 1)[1].split("\n    def ", 1)[0]
-            self.assertIn(
-                "self._transaction(instant)", body,
-                f"Lock.{name.removeprefix('def ')} writes without the lock",
-            )
+
+        def body(name):
+            return source.split(f"def {name}(", 1)[1].split("\n    def ", 1)[0]
+
+        self.assertIn("self._transaction(instant)", body("_commit"),
+                      "Lock._commit writes without the lock")
+        for name in ("tick", "request", "confirm", "cancel", "emergency"):
+            self.assertIn("self._commit(", body(name), f"Lock.{name} writes without the lock")
 
 
 class TheLedgerIsTheFloor(unittest.TestCase):
@@ -573,9 +560,7 @@ class TheLedgerIsTheFloor(unittest.TestCase):
     """
 
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
-        root = Path(self.directory.name)
+        root = temp_dir(self)
         self.store_path = root / "lock.json"
         self.settings = LockSettings(
             unlock_delay_minutes=0,

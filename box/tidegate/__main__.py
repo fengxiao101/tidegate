@@ -21,7 +21,7 @@ from __future__ import annotations
 import argparse
 import functools
 from datetime import datetime, timedelta, timezone
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 import logging
 import signal
 import sys
@@ -36,15 +36,7 @@ from .enforcer import Enforcer
 from .policy import MODE_NAMES, Mode, Policy, last_good_path, load
 from .errors import TidegateError, PolicyError
 from .nft import Nft
-from .lock import (
-    Instant,
-    Lock,
-    LockStore,
-    Phase,
-    deadline_of,
-    is_emergency_grant,
-    phase_of,
-)
+from .lock import EMERGENCY_NOTE, Instant, Lock, LockStore, Phase
 
 DEFAULT_POLICY_PATH = Path("/etc/tidegate/policy.json")
 
@@ -57,41 +49,25 @@ DEFAULT_TICK_SECONDS = 30
 AUTO_HOST = "auto"
 
 
+#: The files a run reads and writes: flag, default, help. One table, so a new
+#: state file cannot get a flag that `Paths` forgets (or the reverse).
+_PATH_FLAGS = (
+    ("--policy", DEFAULT_POLICY_PATH, "policy file"),
+    ("--lock-store", lock_module.DEFAULT_STORE_PATH, "lock state file"),
+    ("--audit-log", audit.DEFAULT_PATH, "append-only event log"),
+    ("--dns-blocklist", dns.DEFAULT_PATH, "where soft mode's dnsmasq blocklist goes"),
+    ("--heartbeat", heartbeat.DEFAULT_PATH, "written each tick by `run`, read by doctor"),
+)
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="tidegate", description="Layer 0 of the internet blocker."
     )
     parser.add_argument("--version", action="version", version=f"tidegate {__version__}")
-    parser.add_argument(
-        "--policy",
-        type=Path,
-        default=DEFAULT_POLICY_PATH,
-        help=f"policy file (default: {DEFAULT_POLICY_PATH})",
-    )
-    parser.add_argument(
-        "--lock-store",
-        type=Path,
-        default=lock_module.DEFAULT_STORE_PATH,
-        help=f"lock state file (default: {lock_module.DEFAULT_STORE_PATH})",
-    )
-    parser.add_argument(
-        "--audit-log",
-        type=Path,
-        default=audit.DEFAULT_PATH,
-        help=f"append-only event log (default: {audit.DEFAULT_PATH})",
-    )
-    parser.add_argument(
-        "--dns-blocklist",
-        type=Path,
-        default=dns.DEFAULT_PATH,
-        help=f"where soft mode's dnsmasq blocklist goes (default: {dns.DEFAULT_PATH})",
-    )
-    parser.add_argument(
-        "--heartbeat",
-        type=Path,
-        default=heartbeat.DEFAULT_PATH,
-        help=f"written each tick by `run`, read by doctor (default: {heartbeat.DEFAULT_PATH})",
-    )
+    for flag, default, what in _PATH_FLAGS:
+        parser.add_argument(flag, type=Path, default=default,
+                            help=f"{what} (default: {default})")
     parser.add_argument(
         "--verbose", action="store_true", help="log at debug level"
     )
@@ -270,12 +246,19 @@ class Paths:
     #: Proof the scheduler loop is alive. Written only by `run`.
     heartbeat: Path
 
+    @classmethod
+    def from_args(cls, args: argparse.Namespace) -> Paths:
+        """By field name, so the order of _PATH_FLAGS cannot matter."""
+        return cls(**{field.name: getattr(args, field.name) for field in fields(cls)})
 
-def _make_lock(policy: Policy, paths: Paths, *, dry_run: bool = False) -> Lock:
+
+def _make_lock(
+    policy: Policy, paths: Paths, *, dry_run: bool = False, log: audit.AuditLog | None = None
+) -> Lock:
     return Lock(
         policy.lock,
         LockStore(paths.lock_store, dry_run=dry_run),
-        audit.AuditLog(paths.audit_log, dry_run=dry_run),
+        log if log is not None else audit.AuditLog(paths.audit_log, dry_run=dry_run),
         # Waits count only during a block (lock.py's header).
         restricted_at=functools.partial(schedule.restricted_now, policy),
     )
@@ -284,12 +267,15 @@ def _make_lock(policy: Policy, paths: Paths, *, dry_run: bool = False) -> Lock:
 def _make_enforcer(
     policy: Policy, paths: Paths, *, dry_run: bool, unknown_devices_on: str | None = None
 ) -> Enforcer:
+    # One ledger object for the lock and the enforcer: each keeps a count
+    # cache, and two caches of one file can disagree for a moment.
+    log = audit.AuditLog(paths.audit_log, dry_run=dry_run)
     return Enforcer(
         policy,
         nft=Nft(dry_run=dry_run),
         dns_writer=dns.BlocklistWriter(paths.dns_blocklist, dry_run=dry_run),
-        lock=_make_lock(policy, paths, dry_run=dry_run),
-        log=audit.AuditLog(paths.audit_log, dry_run=dry_run),
+        lock=_make_lock(policy, paths, dry_run=dry_run, log=log),
+        log=log,
         conntrack=Conntrack(dry_run=dry_run),
         unknown_devices_on=unknown_devices_on,
     )
@@ -313,7 +299,7 @@ def cmd_validate(policy: Policy) -> int:
             f"-{schedule.format_time(window.end_min)}"
         )
         print(
-            f"  {window.name:<16} {window.mode.name.lower():<10} "
+            f"  {window.name:<16} {window.mode.wire_name:<10} "
             f"{schedule.format_days(window.days)} {span}{crosses} -> {scope}"
         )
     if policy.blocked_domains:
@@ -342,7 +328,7 @@ def cmd_status(policy: Policy, lock: Lock) -> int:
             # force; the lock line below reports when blocks actually return.
             print(f"  {state.label:<18} {'unlocked':<10} (by unlock){reasons}")
         else:
-            print(f"  {state.label:<18} {state.mode.name.lower():<10} {countdown}{reasons}")
+            print(f"  {state.label:<18} {state.mode.wire_name:<10} {countdown}{reasons}")
     _print_lock(lock, moment)
     return 0
 
@@ -356,15 +342,11 @@ _DEADLINE_LABELS = {
 
 
 def _print_lock(lock: Lock, moment) -> None:
-    instant = Instant.now(moment)
-    state = lock.state(instant)
-    phase = phase_of(state, instant)
-    remaining = lock.emergencies_remaining(state)
-    print(f"lock: {phase.value}  ({remaining} emergency unlock(s) left)")
-    deadline = deadline_of(state, instant)
-    if deadline is not None:
-        note = " (emergency)" if is_emergency_grant(state, instant) else ""
-        print(f"  {_DEADLINE_LABELS[phase]} {deadline:%H:%M}{note}")
+    view = lock.view(Instant.now(moment))
+    print(f"lock: {view.phase.value}  ({view.emergencies_remaining} emergency unlock(s) left)")
+    if view.deadline is not None:
+        note = EMERGENCY_NOTE if view.emergency_grant else ""
+        print(f"  {_DEADLINE_LABELS[view.phase]} {view.deadline:%H:%M}{note}")
 
 
 def cmd_unlock(
@@ -845,7 +827,7 @@ def cmd_doctor(policy: Policy, paths: Paths, policy_path: Path) -> int:
         policy,
         nft=Nft(),
         heartbeat_path=paths.heartbeat,
-        lock=_make_lock(policy, paths),
+        lock=_make_lock(policy, paths, log=log),
         log=log,
         policy_path=policy_path,
     )
@@ -887,7 +869,7 @@ def main(argv: list[str] | None = None) -> int:
         # `run` and `serve` take a path rather than a loaded policy: `serve`
         # re-reads it per request, while `run` keeps the policy it started
         # with and shows that one (see cmd_run). The rest load once, here.
-        paths = Paths(args.lock_store, args.audit_log, args.dns_blocklist, args.heartbeat)
+        paths = Paths.from_args(args)
         _refuse_a_foreign_policy(args, paths)
         if args.command == "log":
             return cmd_log(paths.audit_log, args.count)

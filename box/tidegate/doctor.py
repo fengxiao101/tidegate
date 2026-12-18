@@ -34,7 +34,7 @@ from . import audit, files, heartbeat, lan, proc, ruleset, schedule
 from .errors import TidegateError
 from .lock import Instant, Lock
 from .nft import Nft
-from .policy import Mode, Policy, last_good_path
+from .policy import MAC_PATTERN, Mode, Policy, last_good_path
 
 
 class Outcome(Enum):
@@ -61,7 +61,7 @@ def _mac_and_ip_values(text: str) -> set[str]:
     whole rulesets is hopeless — nft reformats, reorders and expands sets — but
     the set of addresses being matched survives all of that.
     """
-    macs = set(re.findall(r"\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b", text.lower()))
+    macs = set(re.findall(rf"\b{MAC_PATTERN}\b", text.lower()))
     ipv4 = set(re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}(?:/\d{1,2})?\b", text))
     ipv6 = set(re.findall(r"\b(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?:/\d{1,3})?\b", text.lower()))
     return macs | ipv4 | ipv6
@@ -202,7 +202,7 @@ def check_unlisted_devices(
     # The interface the default route leaves by faces upstream; the modem
     # there is not a client, and warning about it forever would be noise.
     upstream = lan.upstream_devices(run_ip)
-    named = {s.value for c in policy.clients.values() for s in c.selectors if s.kind == "mac"}
+    named = set(policy.selector_values("mac"))
     strangers = sorted({
         neighbour.mac for neighbour in lan.parse_neighbours(neighbours)
         if neighbour.device not in upstream and neighbour.mac not in named
@@ -585,13 +585,8 @@ def check_clock_synchronised(
 
 
 def _timedatectl_synchronised() -> str | None:
-    try:
-        result = proc.run(
-            ["timedatectl", "show", "-p", "NTPSynchronized", "--value"], check=False
-        )
-    except TidegateError:
-        return None
-    return result.stdout.strip() if result.returncode == 0 else None
+    answer = proc.output(["timedatectl", "show", "-p", "NTPSynchronized", "--value"])
+    return None if answer is None else answer.strip()
 
 
 def check_file_trust(paths: Sequence[Path]) -> Check:

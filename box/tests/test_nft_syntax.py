@@ -25,6 +25,7 @@ from pathlib import Path
 
 from tidegate import ruleset
 from tidegate.errors import PolicyError
+from tests.support import EXAMPLE_POLICY
 from tidegate.policy import Policy, load, parse
 
 IMAGE = "tidegate-nft:local"
@@ -171,7 +172,7 @@ class RealNftAcceptsOurRulesets(unittest.TestCase):
         self.assertValid(ruleset.DROP_EVERYTHING, "drop-everything")
 
     def test_the_shipped_example_policy(self):
-        example = Path(__file__).resolve().parents[2] / "shared/example-policy.json"
+        example = EXAMPLE_POLICY
         policy = load(example)
         everyone = frozenset(policy.clients)
         for name, blocked in (("example/all", everyone), ("example/none", frozenset())):

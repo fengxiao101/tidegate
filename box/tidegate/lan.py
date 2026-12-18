@@ -21,20 +21,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from . import proc
-from .errors import TidegateError
+from .policy import MAC_PATTERN
 
 RunIp = Callable[[list[str]], "str | None"]
 
 
 def run_ip(args: list[str]) -> str | None:
     """stdout of `ip <args>`, or None if there is no `ip` or it failed."""
-    if not proc.exists("ip"):
-        return None
-    try:
-        result = proc.run(["ip", *args], check=False)
-    except TidegateError:
-        return None
-    return result.stdout if result.returncode == 0 else None
+    return proc.output(["ip", *args])
 
 
 @dataclass(frozen=True)
@@ -48,7 +42,7 @@ class Neighbour:
 #: e.g. "192.168.8.20 dev br-lan lladdr aa:bb:cc:dd:ee:ff REACHABLE". An entry
 #: with no lladdr (FAILED, INCOMPLETE) has no device behind it, so is skipped.
 _NEIGHBOUR = re.compile(
-    r"^(\S+) dev (\S+) lladdr ((?:[0-9a-f]{2}:){5}[0-9a-f]{2})\b", re.MULTILINE
+    rf"^(\S+) dev (\S+) lladdr ({MAC_PATTERN})\b", re.MULTILINE
 )
 
 #: `ip -4 -o addr show` line, e.g.

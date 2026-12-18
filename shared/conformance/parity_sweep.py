@@ -14,13 +14,11 @@ Needs the Swift binary built:  cd macos && swift build
 """
 
 import argparse
-import pathlib
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
-SWIFT = ROOT / "macos/.build/debug/tidegatectl"
+from _common import ROOT, TIDEGATECTL, require_tidegatectl
 #: The example, plus one built for the edges it lacks: windows ending at
 #: 24:00, a hand-off between modes at midnight, and a whole-day block — all
 #: in a DST timezone, so the countdowns cross both.
@@ -29,7 +27,6 @@ POLICIES = [
     ROOT / "shared/conformance/sweep-policy-midnight.json",
 ]
 
-sys.path.insert(0, str(ROOT / "box"))
 from tidegate import schedule                       # noqa: E402
 from tidegate.policy import load                    # noqa: E402
 
@@ -53,7 +50,7 @@ def swift_status(policy_path, client, instant):
     DST span, which is exactly what the spans below cover.
     """
     result = subprocess.run(
-        [str(SWIFT), "status", "--policy", str(policy_path),
+        [str(TIDEGATECTL), "status", "--policy", str(policy_path),
          "--client", client, "--at", instant.strftime("%Y-%m-%dT%H:%M:%SZ")],
         capture_output=True, text=True,
     )
@@ -72,8 +69,7 @@ def main():
     parser.add_argument("--days", type=int, default=8)
     args = parser.parse_args()
 
-    if not SWIFT.exists():
-        raise SystemExit(f"no binary at {SWIFT}. Run: cd macos && swift build")
+    require_tidegatectl()
 
     disagreements = []
     compared = 0
@@ -91,7 +87,7 @@ def main():
             moment = schedule.local_now(policy, now=instant)
             for client in sorted(policy.clients):
                 python_answers = (
-                    schedule.effective_mode(policy, client, moment).name.lower(),
+                    schedule.effective_mode(policy, client, moment).wire_name,
                     schedule.format_countdown(
                         schedule.minutes_until_mode_change(policy, client, moment)
                     ),

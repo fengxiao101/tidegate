@@ -11,21 +11,19 @@
 # If a case fails, decide which side is wrong before changing either. That
 # decision is the point of having the file.
 
-import json
 import unittest
 from datetime import datetime, timedelta
-from pathlib import Path
 
 from tidegate import lock, schedule
 from tidegate.errors import PolicyError
 from tidegate.policy import LockSettings, parse
-
-#: tests/ -> box/ -> repo root -> shared/conformance
-FIXTURES = Path(__file__).resolve().parents[2] / "shared" / "conformance"
+from tests.support import FIXTURES, REPO_ROOT, assert_none_failed, load_fixture
 
 
-def load_fixture(name):
-    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+
+def why(case) -> str:
+    """The case's own explanation, for a failure message."""
+    return f"\n      ({case['why']})" if case.get("why") else ""
 
 
 class FixturesPresent(unittest.TestCase):
@@ -55,18 +53,15 @@ class ScheduleConformance(unittest.TestCase):
         for case in self.fixture["cases"]:
             policy = self.policies[case["policy"]]
             moment = schedule.local_now(
-                policy, now=datetime.fromisoformat(case["at"].replace("Z", "+00:00"))
+                policy, now=datetime.fromisoformat(case["at"])
             )
-            def note():
-                return f"\n      ({case['why']})" if case.get("why") else ""
-
             for client, expected in case["expect"].items():
-                actual = schedule.effective_mode(policy, client, moment).name.lower()
+                actual = schedule.effective_mode(policy, client, moment).wire_name
                 checked += 1
                 if actual != expected:
                     failures.append(
                         f"{case['name']!r} / {client}: "
-                        f"expected {expected}, got {actual}" + note()
+                        f"expected {expected}, got {actual}" + why(case)
                     )
 
             # Optional second question per case: when does that mode change?
@@ -79,14 +74,9 @@ class ScheduleConformance(unittest.TestCase):
                 if actual != expected:
                     failures.append(
                         f"{case['name']!r} / {client} / minutes until change: "
-                        f"expected {expected}, got {actual}" + note()
+                        f"expected {expected}, got {actual}" + why(case)
                     )
-        self.assertEqual(
-            failures,
-            [],
-            f"\n{len(failures)} of {checked} conformance assertions failed:\n  "
-            + "\n  ".join(failures),
-        )
+        assert_none_failed(self, failures, checked=checked, what="conformance assertions")
 
     def test_the_fixture_actually_exercises_something(self):
         # Guards against a fixture file that parses but asserts nothing.
@@ -146,9 +136,7 @@ class LockConformance(unittest.TestCase):
         raise AssertionError(f"unknown action {action!r} in the fixture")
 
     def test_every_case_matches_the_contract(self):
-        base = datetime.fromisoformat(
-            self.fixture["wall_base"].replace("Z", "+00:00")
-        )
+        base = datetime.fromisoformat(self.fixture["wall_base"])
         clients = tuple(self.fixture["clients"])
         failures = []
         checked = 0
@@ -213,16 +201,10 @@ class LockConformance(unittest.TestCase):
                     actual = self.read(key, state, instant, clients)
                     if actual != expected:
                         failures.append(
-                            f"{where} / {key}: expected {expected!r}, got {actual!r}"
-                            + (f"\n      ({case['why']})" if case.get("why") else "")
+                            f"{where} / {key}: expected {expected!r}, got {actual!r}" + why(case)
                         )
 
-        self.assertEqual(
-            failures,
-            [],
-            f"\n{len(failures)} of {checked} lock assertions failed:\n  "
-            + "\n  ".join(failures),
-        )
+        assert_none_failed(self, failures, checked=checked, what="lock assertions")
 
     @staticmethod
     def read(key, state, instant, clients):
@@ -282,7 +264,7 @@ class PolicyErrorConformance(unittest.TestCase):
             except PolicyError:
                 continue
             accepted.append(f"{case['name']!r} was accepted but must be rejected")
-        self.assertEqual(accepted, [], "\n  " + "\n  ".join(accepted))
+        assert_none_failed(self, accepted)
 
     def test_the_error_mentions_the_offending_field(self):
         # A rejection that doesn't say what's wrong costs more than it saves.
@@ -296,7 +278,7 @@ class PolicyErrorConformance(unittest.TestCase):
                         f"{case['name']!r}: message {str(exc)!r} "
                         f"does not mention {case['mentions']!r}"
                     )
-        self.assertEqual(vague, [], "\n  " + "\n  ".join(vague))
+        assert_none_failed(self, vague)
 
 
 class PolicyWarningConformance(unittest.TestCase):
@@ -313,7 +295,7 @@ class PolicyWarningConformance(unittest.TestCase):
             for needle in case["warns_about"]:
                 if needle not in text:
                     wrong.append(f"{case['name']!r}: no warning mentions {needle!r} ({text!r})")
-        self.assertEqual(wrong, [], "\n  " + "\n  ".join(wrong))
+        assert_none_failed(self, wrong)
 
 
 class StrictnessConformance(unittest.TestCase):
@@ -342,7 +324,7 @@ class StrictnessConformance(unittest.TestCase):
             for needle in case["mentions"]:
                 if not any(needle in line for line in found):
                     wrong.append(f"{case['name']!r}: nothing mentions {needle!r} in {found}")
-        self.assertEqual(wrong, [], "\n  " + "\n  ".join(wrong))
+        assert_none_failed(self, wrong)
 
 
 
@@ -352,8 +334,7 @@ class OneReleaseNumber(unittest.TestCase):
     def test_the_box_and_the_mac_carry_the_same_version(self):
         import re
         import tidegate
-        swift = (Path(__file__).resolve().parents[2]
-                 / "macos/Sources/TidegateCore/Release.swift").read_text()
+        swift = (REPO_ROOT / "macos/Sources/TidegateCore/Release.swift").read_text()
         mac = re.search(r'version = "([^"]+)"', swift)
         self.assertIsNotNone(mac, "no version in Release.swift")
         self.assertEqual(mac.group(1), tidegate.__version__)

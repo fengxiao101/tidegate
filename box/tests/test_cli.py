@@ -24,8 +24,8 @@ from pathlib import Path
 
 from tidegate import audit, nft, proc
 
-EXAMPLE_POLICY = Path(__file__).resolve().parents[2] / "shared/example-policy.json"
 from tidegate.__main__ import main
+from tests.support import EXAMPLE_POLICY, temp_dir
 
 POLICY = {
     "version": 1,
@@ -53,11 +53,15 @@ def capture_main(*argv: str) -> tuple[int, str, str]:
     return code, out.getvalue(), err.getvalue()
 
 
+def cli_args(root: Path, policy: Path, *argv: str) -> list[str]:
+    """A command line whose state files all sit in `root`."""
+    return ["--policy", str(policy), "--lock-store", str(root / "lock.json"),
+            "--audit-log", str(root / "audit.jsonl"), *argv]
+
+
 class CommandLine(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.dir = Path(temporary.name)
+        self.dir = temp_dir(self)
         self.policy = self.dir / "policy.json"
         self.policy.write_text(json.dumps(POLICY))
         # Paths that must stay absent: creating them is the failure.
@@ -65,26 +69,18 @@ class CommandLine(unittest.TestCase):
         self.audit = self.dir / "audit.jsonl"
 
     def run_cli(self, *argv) -> tuple[int, str, str]:
-        return capture_main(
-            "--policy", str(self.policy),
-            "--lock-store", str(self.lock),
-            "--audit-log", str(self.audit),
-            "--heartbeat", str(self.dir / "heartbeat"),
-            *argv,
-        )
+        return capture_main(*cli_args(self.dir, self.policy,
+                                      "--heartbeat", str(self.dir / "heartbeat"), *argv))
 
     def assertWroteNothing(self):
         for path in (self.lock, self.audit):
             self.assertFalse(path.exists(), f"a read-only command wrote {path.name}")
 
 
-BLOCKING_NOW = dict(
-    POLICY,
-    windows=[{
-        "name": "always", "mode": "block_all", "days": ["everyday"],
-        "start": "00:00", "end": "24:00",
-    }],
-)
+#: Blocks every client around the clock, for tests that must not depend on
+#: when they run.
+ALL_DAY = {**POLICY, "windows": [{"name": "always", "mode": "block_all", "days": ["everyday"],
+                                  "start": "00:00", "end": "24:00"}]}
 
 
 @contextlib.contextmanager
@@ -130,7 +126,7 @@ class RulesIsAHonestPreview(CommandLine):
         # dry_run alone and nothing happens; make it apply and six tests in
         # this file fail. So read this as pinning "rules does not apply",
         # with the commit half proving the recording can see it when it does.
-        self.policy.write_text(json.dumps(BLOCKING_NOW))
+        self.policy.write_text(json.dumps(ALL_DAY))
         with _watching_for_shell_calls() as calls:
             self.run_cli("rules")
             self.run_cli("rules", "--mode", "block_all")
@@ -172,7 +168,7 @@ class RulesIsAHonestPreview(CommandLine):
         # right or wrong -- prints the same empty ruleset, and this test
         # passes while checking nothing. It did. So: block for real, and
         # assert the drops are there before comparing.
-        self.policy.write_text(json.dumps(BLOCKING_NOW))
+        self.policy.write_text(json.dumps(ALL_DAY))
         _, preview, _ = self.run_cli("rules")
         _, applied, _ = self.run_cli("apply")
         self.assertIn("drop", preview)
@@ -229,13 +225,10 @@ class ADamagedPolicyNeverMeansNoEnforcement(unittest.TestCase):
     def setUp(self):
         from tidegate import __main__ as cli
         self.cli = cli
-        self._dir = tempfile.TemporaryDirectory()
-        self.policy = Path(self._dir.name) / "policy.json"
+        self.dir = temp_dir(self)
+        self.policy = self.dir / "policy.json"
         self.policy.write_text(json.dumps(POLICY))
-        self.ledger = Path(self._dir.name) / "audit.jsonl"
-
-    def tearDown(self):
-        self._dir.cleanup()
+        self.ledger = self.dir / "audit.jsonl"
 
     def flip_a_bit(self):
         data = bytearray(self.policy.read_bytes())
@@ -391,23 +384,14 @@ class BlockingAsksTheScheduleNotJustTheTable(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "policy.json"
             path.write_text(json.dumps(policy))
-            code, _out, _err = capture_main("--policy", str(path), "--lock-store", f"{tmp}/lock.json",
-                                            "--audit-log", f"{tmp}/audit.jsonl", "blocking")
+            code, _out, _err = capture_main(*cli_args(Path(tmp), path, "blocking"))
             return code
 
     def test_a_window_in_force_is_a_block_with_no_table_loaded(self):
-        all_day = {**POLICY, "windows": [{"name": "w", "mode": "block_all", "days": ["everyday"],
-                                          "start": "00:00", "end": "24:00"}]}
-        self.assertEqual(self.blocking(all_day), 0)
+        self.assertEqual(self.blocking(ALL_DAY), 0)
 
     def test_no_window_in_force_is_no_block(self):
         self.assertEqual(self.blocking({**POLICY, "windows": []}), 1)
-
-
-#: Blocks every client around the clock, for tests that must not depend on
-#: when they run.
-ALL_DAY = {**POLICY, "windows": [{"name": "w", "mode": "block_all", "days": ["everyday"],
-                                  "start": "00:00", "end": "24:00"}]}
 
 
 class TheInstalledStateCannotBeReachedSideways(unittest.TestCase):
@@ -417,8 +401,7 @@ class TheInstalledStateCannotBeReachedSideways(unittest.TestCase):
 
     def setUp(self):
         from tidegate import __main__ as cli, audit, lock as lock_module
-        self._dir = tempfile.TemporaryDirectory()
-        root = Path(self._dir.name)
+        root = temp_dir(self)
         self.policy = root / "policy.json"
         self.policy.write_text(json.dumps(POLICY))
         patches = [
@@ -431,13 +414,8 @@ class TheInstalledStateCannotBeReachedSideways(unittest.TestCase):
             self.addCleanup(patch.stop)
         self.root = root
 
-    def tearDown(self):
-        self._dir.cleanup()
-
     def run_main(self, *argv):
-        code, _out, err = capture_main("--policy", str(self.policy),
-                                       "--lock-store", str(self.root / "lock.json"),
-                                       "--audit-log", str(self.root / "audit.jsonl"), *argv)
+        code, _out, err = capture_main(*cli_args(self.root, self.policy, *argv))
         return code, err
 
     def test_the_ledger_must_be_the_installed_ledger(self):
@@ -474,9 +452,7 @@ class TheInstalledStateCannotBeReachedSideways(unittest.TestCase):
 
     def test_blocking_reads_the_last_good_copy_when_the_policy_is_damaged(self):
         from tidegate.policy import last_good_path
-        all_day = {**POLICY, "windows": [{"name": "w", "mode": "block_all", "days": ["everyday"],
-                                          "start": "00:00", "end": "24:00"}]}
-        last_good_path(self.policy).write_text(json.dumps(all_day))
+        last_good_path(self.policy).write_text(json.dumps(ALL_DAY))
         self.policy.write_bytes(b"\xff not json")
         code, _err = self.run_main("blocking")
         self.assertEqual(code, 0, "a damaged policy read as 'no block' while last-good blocks")
@@ -489,10 +465,7 @@ class TheInstalledStateCannotBeReachedSideways(unittest.TestCase):
         # A stub server, so a missing refusal fails this test instead of
         # serving forever: the real one hung a mutation run for seven hours.
         with mock.patch("tidegate.ui.make_server") as make_server:
-            code, _out, err = capture_main("--policy", str(weak),
-                                           "--lock-store", str(self.root / "lock.json"),
-                                           "--audit-log", str(self.root / "audit.jsonl"),
-                                           "serve", "--port", "0")
+            code, _out, err = capture_main(*cli_args(self.root, weak, "serve", "--port", "0"))
         self.assertEqual(code, 2)
         self.assertIn("only the installed policy", err)
         make_server.assert_not_called()
@@ -539,9 +512,7 @@ class ForcedChangesAreRecorded(unittest.TestCase):
     with this one command, so the ledger has one writer."""
 
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = temp_dir(self)
         self.ledger = self.root / "audit.jsonl"
 
     def test_a_dry_run_records_nothing(self):

@@ -6,18 +6,18 @@
 
 import http.client
 import json
-import logging
 import tempfile
 import threading
 import time
 import unittest
 from unittest import mock
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from tidegate import audit, ui
 from tidegate.lock import Instant, Lock, LockStore, Phase, phase_of
 from tidegate.policy import parse
+from tests.support import MONDAY_10AM, quiet_module, temp_dir
 
 POLICY = parse(
     {
@@ -40,7 +40,6 @@ POLICY = parse(
     }
 )
 
-MONDAY_10AM = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
 MONO0 = 50_000.0
 
 
@@ -51,20 +50,13 @@ def at(minutes=0.0):
 
 
 def setUpModule():
-    logging.getLogger("tidegate.lock").setLevel(logging.CRITICAL)
-
-
-def tearDownModule():
-    logging.getLogger("tidegate.lock").setLevel(logging.NOTSET)
+    quiet_module("tidegate.lock")
 
 
 class LockFixture(unittest.TestCase):
     def setUp(self):
-        self._dir = tempfile.TemporaryDirectory()
-        self.lock = Lock(POLICY.lock, LockStore(Path(self._dir.name) / "lock.json"))
-
-    def tearDown(self):
-        self._dir.cleanup()
+        self.dir = temp_dir(self)
+        self.lock = Lock(POLICY.lock, LockStore(self.dir / "lock.json"))
 
     def status(self, instant=None):
         return ui.render_status(POLICY, instant or at(), self.lock)
@@ -404,8 +396,8 @@ class PageActionsArePaced(LockFixture):
 
     def setUp(self):
         super().setUp()
-        self.ledger = audit.AuditLog(Path(self._dir.name) / "audit.jsonl")
-        self.lock = Lock(POLICY.lock, LockStore(Path(self._dir.name) / "lock.json"), self.ledger)
+        self.ledger = audit.AuditLog(self.dir / "audit.jsonl")
+        self.lock = Lock(POLICY.lock, LockStore(self.dir / "lock.json"), self.ledger)
         server = ui.make_server(lambda: POLICY, lock=self.lock, host="127.0.0.1", port=0)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)

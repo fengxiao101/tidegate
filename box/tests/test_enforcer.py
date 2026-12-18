@@ -5,12 +5,9 @@
 # under-block quietly.
 
 import errno
-import logging
-import tempfile
 import unittest
 from unittest import mock
 from datetime import datetime, timezone
-from pathlib import Path
 
 from tidegate import audit, lock as L, proc, ruleset
 from tidegate.enforcer import Enforcer
@@ -18,6 +15,7 @@ from tidegate.lock import Instant, Lock, LockStore
 from tidegate.nft import Nft
 from tidegate.errors import EnforcementError
 from tidegate.policy import parse
+from tests.support import MONDAY_10AM, quiet, temp_dir
 
 POLICY = parse(
     {
@@ -40,8 +38,7 @@ POLICY = parse(
     }
 )
 
-# POLICY's timezone is UTC, so these match what local_now() produces.
-MONDAY_10AM = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
+# POLICY's timezone is UTC, so this matches what local_now() produces.
 MONDAY_1PM = datetime(2026, 12, 7, 13, 0, tzinfo=timezone.utc)
 
 
@@ -196,13 +193,8 @@ class LockIntegration(unittest.TestCase):
     """The lock and the schedule meeting: a grant must actually lift a block."""
 
     def setUp(self):
-        self._dir = tempfile.TemporaryDirectory()
-        self.lock = Lock(POLICY.lock, LockStore(Path(self._dir.name) / "lock.json"))
-        logging.getLogger("tidegate.lock").setLevel(logging.CRITICAL)
-
-    def tearDown(self):
-        self._dir.cleanup()
-        logging.getLogger("tidegate.lock").setLevel(logging.NOTSET)
+        self.lock = Lock(POLICY.lock, LockStore(temp_dir(self) / "lock.json"))
+        quiet(self, "tidegate.lock")
 
     def enforce(self, now):
         return Enforcer(POLICY, nft=FakeNft(), lock=self.lock).apply(now=now)
@@ -287,13 +279,9 @@ class Clear(unittest.TestCase):
     """
 
     def setUp(self):
-        self._dir = tempfile.TemporaryDirectory()
-        self.log = audit.AuditLog(Path(self._dir.name) / "audit.jsonl")
-        logging.getLogger("tidegate.enforcer").setLevel(logging.CRITICAL)
-
-    def tearDown(self):
-        self._dir.cleanup()
-        logging.getLogger("tidegate.enforcer").setLevel(logging.NOTSET)
+        self.dir = temp_dir(self)
+        self.log = audit.AuditLog(self.dir / "audit.jsonl")
+        quiet(self, "tidegate.enforcer")
 
     def make(self, nft, lock=None):
         return Enforcer(POLICY, nft=nft, lock=lock, log=self.log)
@@ -351,7 +339,7 @@ class Clear(unittest.TestCase):
     def test_an_active_grant_makes_clear_ungated(self):
         # The grant has already lifted the block, so there is nothing left to
         # bypass and no reason to demand --force.
-        store = L.LockStore(Path(self._dir.name) / "lock.json")
+        store = L.LockStore(self.dir / "lock.json")
         lock = Lock(POLICY.lock, store, self.log)
         lock.emergency(Instant.now(MONDAY_10AM))
         nft = FakeNft()
@@ -371,15 +359,10 @@ class TamperingWithTheKernelIsRecorded(unittest.TestCase):
     """
 
     def setUp(self):
-        self._dir = tempfile.TemporaryDirectory()
-        self.log = audit.AuditLog(Path(self._dir.name) / "audit.jsonl")
+        self.log = audit.AuditLog(temp_dir(self) / "audit.jsonl")
         # The restore path warns on purpose; silence it so a passing run is
         # not full of alarms.
-        logging.getLogger("tidegate.enforcer").setLevel(logging.CRITICAL)
-
-    def tearDown(self):
-        self._dir.cleanup()
-        logging.getLogger("tidegate.enforcer").setLevel(logging.NOTSET)
+        quiet(self, "tidegate.enforcer")
 
     def kinds(self):
         return [event.kind for event in self.log.events()]
@@ -422,13 +405,8 @@ class LedgerRecords(unittest.TestCase):
     Current state cannot, which is the whole reason it exists."""
 
     def setUp(self):
-        self._dir = tempfile.TemporaryDirectory()
-        self.log = audit.AuditLog(Path(self._dir.name) / "audit.jsonl")
-        logging.getLogger("tidegate.enforcer").setLevel(logging.CRITICAL)
-
-    def tearDown(self):
-        self._dir.cleanup()
-        logging.getLogger("tidegate.enforcer").setLevel(logging.NOTSET)
+        self.log = audit.AuditLog(temp_dir(self) / "audit.jsonl")
+        quiet(self, "tidegate.enforcer")
 
     def test_a_change_in_enforcement_is_recorded(self):
         enforcer = Enforcer(POLICY, nft=FakeNft(), log=self.log)

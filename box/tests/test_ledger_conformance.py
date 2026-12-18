@@ -13,8 +13,9 @@ import unittest
 from pathlib import Path
 
 from tidegate import audit
+from tests.support import FIXTURES, assert_none_failed
 
-CASES = Path(__file__).resolve().parents[2] / "shared/conformance/ledger-cases.json"
+CASES = FIXTURES / "ledger-cases.json"
 
 
 class LedgerConformance(unittest.TestCase):
@@ -28,7 +29,7 @@ class LedgerConformance(unittest.TestCase):
                 got = audit.AuditLog(path).count(spec["kind"])
             if got != case["expect_count"]:
                 failures.append(f"{case['name']}: expected {case['expect_count']}, got {got}")
-        self.assertEqual(failures, [])
+        assert_none_failed(self, failures)
 
 
 if __name__ == "__main__":

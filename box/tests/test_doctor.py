@@ -5,7 +5,6 @@
 # is worse than none.
 
 import inspect
-import logging
 import subprocess
 import tempfile
 import unittest
@@ -18,8 +17,8 @@ from tidegate.doctor import Outcome
 from tidegate.errors import EnforcementError
 from tidegate.lock import Instant, Lock, LockStore
 from tidegate.policy import LockSettings, parse
+from tests.support import MONDAY_10AM, quiet_module, temp_dir
 
-MONDAY_10AM = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
 
 POLICY = parse(
     {
@@ -73,11 +72,7 @@ class FakeNft:
 
 
 def setUpModule():
-    logging.getLogger("tidegate.lock").setLevel(logging.CRITICAL)
-
-
-def tearDownModule():
-    logging.getLogger("tidegate.lock").setLevel(logging.NOTSET)
+    quiet_module("tidegate.lock")
 
 
 class SyntaxCheck(unittest.TestCase):
@@ -150,17 +145,13 @@ class RulesLoadedWithUnknownDevices(unittest.TestCase):
 
 class LedgerAgreement(unittest.TestCase):
     def setUp(self):
-        self._dir = tempfile.TemporaryDirectory()
-        root = Path(self._dir.name)
+        root = temp_dir(self)
         self.log = audit.AuditLog(root / "audit.jsonl")
         self.store = LockStore(root / "lock.json")
         self.lock = Lock(
             LockSettings(emergency_allowance=3), self.store, self.log
         )
         self.store_path = root / "lock.json"
-
-    def tearDown(self):
-        self._dir.cleanup()
 
     def test_agrees_when_nothing_has_happened(self):
         check = doctor.check_ledger_agrees(self.lock, self.log)
@@ -199,11 +190,7 @@ class RulesRemovedBehindOurBack(unittest.TestCase):
     """
 
     def setUp(self):
-        self._dir = tempfile.TemporaryDirectory()
-        self.log = audit.AuditLog(Path(self._dir.name) / "audit.jsonl")
-
-    def tearDown(self):
-        self._dir.cleanup()
+        self.log = audit.AuditLog(temp_dir(self) / "audit.jsonl")
 
     def test_nothing_on_record_passes(self):
         check = doctor.check_no_tampering(self.log)
@@ -246,11 +233,7 @@ class ForcedClears(unittest.TestCase):
     """`clear --force` is the sanctioned bypass, so it must not be silent."""
 
     def setUp(self):
-        self._dir = tempfile.TemporaryDirectory()
-        self.log = audit.AuditLog(Path(self._dir.name) / "audit.jsonl")
-
-    def tearDown(self):
-        self._dir.cleanup()
+        self.log = audit.AuditLog(temp_dir(self) / "audit.jsonl")
 
     def cleared(self, at, *, forced, blocking=("laptop",)):
         self.log.record(
@@ -304,13 +287,9 @@ class SchedulerFreshness(unittest.TestCase):
     """Read from the scheduler's own heartbeat, which only `run` writes."""
 
     def setUp(self):
-        self._dir = tempfile.TemporaryDirectory()
-        root = Path(self._dir.name)
+        root = temp_dir(self)
         self.beat = root / "heartbeat"
         self.lock = Lock(LockSettings(), LockStore(root / "lock.json"))
-
-    def tearDown(self):
-        self._dir.cleanup()
 
     def test_warns_when_it_has_never_run(self):
         check = doctor.check_scheduler_recent(self.beat, MONDAY_10AM)

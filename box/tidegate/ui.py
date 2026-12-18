@@ -51,7 +51,7 @@ from typing import Callable
 
 from . import schedule
 from .errors import TidegateError
-from .lock import Instant, Lock, deadline_of, is_emergency_grant, phase_of
+from .lock import EMERGENCY_NOTE, Instant, Lock
 from .policy import Mode, Policy
 
 logger = logging.getLogger(__name__)
@@ -94,18 +94,17 @@ def render_lock(lock: Lock | None, instant: Instant) -> dict:
     because an allowance you can't see isn't a real limit."""
     if lock is None:
         return {"configured": False, "phase": "idle"}
-    state = lock.state(instant)
-    deadline = deadline_of(state, instant)
+    view = lock.view(instant)
     return {
         "configured": True,
-        "phase": phase_of(state, instant).value,
-        "emergencies_remaining": lock.emergencies_remaining(state),
+        "phase": view.phase.value,
+        "emergencies_remaining": view.emergencies_remaining,
         "emergency_allowance": lock.settings.emergency_allowance,
         "delay_minutes": lock.settings.unlock_delay_minutes,
         "minutes_left": (
-            schedule.minutes_remaining(deadline, instant.wall) if deadline else None
+            schedule.minutes_remaining(view.deadline, instant.wall) if view.deadline else None
         ),
-        "emergency_grant": is_emergency_grant(state, instant),
+        "emergency_grant": view.emergency_grant,
     }
 
 
@@ -161,7 +160,7 @@ def render_status(
             {
                 "key": state.key,
                 "label": state.label,
-                "mode": state.mode.name.lower(),
+                "mode": state.mode.wire_name,
                 "mode_label": _MODE_LABELS[state.mode],
                 "blocked": state.is_blocked,
                 "countdown": schedule.format_countdown(state.minutes_until_change),
@@ -281,7 +280,7 @@ def render_lock_panel(lock_status: dict) -> str:
         delay_minutes=lock_status.get("delay_minutes", 0),
         minutes_left=lock_status.get("minutes_left") or 0,
         emergency=emergency,
-        emergency_note=" (emergency)" if lock_status.get("emergency_grant") else "",
+        emergency_note=EMERGENCY_NOTE if lock_status.get("emergency_grant") else "",
     )
 
 

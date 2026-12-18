@@ -24,6 +24,7 @@ does, bugs included, and prove only that the code agrees with itself.
 | `sweep-policy-midnight.json` | A second policy for the parity sweep, with windows across midnight | `parity_sweep.py` |
 | `parity_sweep.py` | That the two layers *agree* at moments nobody wrote a case for | `check-all.sh` |
 | `parser_fuzz.py` | That malformed policies are refused alike, never crash, never half-load | `check-all.sh` |
+| `_common.py` | What those two share: the repository root and the Mac CLI they compare against | `parity_sweep.py`, `parser_fuzz.py` |
 | `mutation_check.py` | That each case can fail: it breaks the code and expects a test to notice | `check-all.sh --mutations` |
 
 `policy-errors.json` matters as much as the positive cases: an implementation

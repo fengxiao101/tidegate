@@ -55,6 +55,17 @@ def run(
     return result
 
 
+def output(args: list[str]) -> str | None:
+    """stdout of a command that succeeded; None if it is missing, failed or
+    hung. Only for questions "unknown" can answer: enforcement calls run()
+    instead, so the same failure raises and fails closed."""
+    try:
+        result = run(args, check=False)
+    except EnforcementError:
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
 def describe(result: subprocess.CompletedProcess[str]) -> str:
     """The most useful line of output a failed command produced."""
     return result.stderr.strip() or result.stdout.strip() or "no output"

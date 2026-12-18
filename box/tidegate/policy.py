@@ -36,9 +36,13 @@ class Mode(IntEnum):
     #: nftables DROP on the forward chain. The only real enforcement here.
     BLOCK_ALL = 2
 
+    @property
+    def wire_name(self) -> str:
+        """Its name in a policy file, on the command line and in reports."""
+        return self.name.lower()
 
-#: The name each mode has in a policy file and on the command line.
-MODE_NAMES = {mode.name.lower(): mode for mode in Mode}
+
+MODE_NAMES = {mode.wire_name: mode for mode in Mode}
 
 #: date.weekday() numbering: Monday is 0. Matching it avoids a conversion layer.
 #: Display order too — the parse table below is derived from this tuple, so
@@ -55,7 +59,11 @@ _DAY_ALIASES = {
 #: ruleset.py — add a kind there too, or rule generation will reject it.
 SELECTOR_KINDS = ("mac", "ip")
 
-_MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
+#: A MAC as the policy stores it: lower case, colon-separated. Unanchored, so
+#: lan.py and doctor.py can find one inside `ip` and nft output.
+MAC_PATTERN = r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}"
+# \A...\Z, not ^...$: `$` also matches before a trailing newline.
+_MAC_RE = re.compile(rf"\A{MAC_PATTERN}\Z")
 
 #: The characters a client key may use. A key names a device on the command
 #: line, in launchd's arguments and in the generated rules' comments, so only
@@ -206,6 +214,12 @@ class Policy:
     def client_keys(self) -> tuple[str, ...]:
         return tuple(self.clients)
 
+    def selector_values(self, kind: str, keys: Iterable[str] | None = None) -> list[str]:
+        """Every `kind` value ("mac" or "ip") of these clients (all by
+        default), in the order the keys are given."""
+        chosen = self.clients if keys is None else keys
+        return [s.value for key in chosen for s in self.clients[key].selectors if s.kind == kind]
+
 
 # --- parsing -----------------------------------------------------------------
 #
@@ -268,6 +282,11 @@ def _timezone_problem(name: str) -> str:
     return f"unknown zone {name!r}"
 
 
+def _join(path: str, key: str) -> str:
+    """Where a key sits, as error messages name it: "lock.confirm_window_minutes"."""
+    return f"{path}.{key}" if path else key
+
+
 def _reject_unknown_keys(data: Mapping[str, Any], known: Sequence[str], *, path: str) -> None:
     """A key this file does not know is a mistake, not an extra.
 
@@ -279,8 +298,7 @@ def _reject_unknown_keys(data: Mapping[str, Any], known: Sequence[str], *, path:
     for key in data:
         if key.startswith("_") or key in known:
             continue
-        where = f"{path}.{key}" if path else key
-        raise PolicyError(f"{where}: unknown key. Known here: {', '.join(known)}")
+        raise PolicyError(f"{_join(path, key)}: unknown key. Known here: {', '.join(known)}")
 
 
 def _field(
@@ -291,7 +309,7 @@ def _field(
     kind: type | tuple[type, ...],
     default: Any = _MISSING,
 ) -> Any:
-    where = f"{path}.{key}" if path else key
+    where = _join(path, key)
     if key not in data:
         if default is _MISSING:
             raise PolicyError(f"{where}: required field is missing")
@@ -526,11 +544,11 @@ def _parse_lock(data: Mapping[str, Any], *, path: str) -> LockSettings:
             raise PolicyError(f"{path}.{name}: must not be negative, got {value}")
         values[name] = value
     # A zero-length confirm window would make a served wait unusable: the
-    # request would expire the instant it became confirmable.
-    if values["confirm_window_minutes"] < 1:
-        raise PolicyError(f"{path}.confirm_window_minutes: must be at least 1")
-    if values["unlock_duration_minutes"] < 1:
-        raise PolicyError(f"{path}.unlock_duration_minutes: must be at least 1")
+    # request would expire the instant it became confirmable. A zero-length
+    # unlock would be spent before it began.
+    for name in ("confirm_window_minutes", "unlock_duration_minutes"):
+        if values[name] < 1:
+            raise PolicyError(f"{path}.{name}: must be at least 1")
     return LockSettings(**values)
 
 
