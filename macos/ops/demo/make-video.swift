@@ -631,9 +631,12 @@ func writeVideo(_ chosen: [Scene], pictures: [String: CGImage], to url: URL) thr
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
         AVVideoCodecKey: AVVideoCodecType.h264,
         AVVideoWidthKey: videoSize.width, AVVideoHeightKey: videoSize.height,
-        // 2 Mbit/s: the motion and glows need more than stills did, and it
-        // still comes to about 15 MB a minute.
-        AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 2_000_000],
+        // 1.15 Mbit/s, High profile: about 8.5 MB a minute. GitHub plays a
+        // video dropped into a README only up to 10 MB; text stays sharp.
+        AVVideoCompressionPropertiesKey: [
+            AVVideoAverageBitRateKey: 1_150_000,
+            AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+        ],
     ])
     let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
         kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,

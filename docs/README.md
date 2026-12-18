@@ -9,6 +9,7 @@ This page points to the detailed document for a particular task or question.
 |---|---|
 | Understand the project | [Project README](../README.md) |
 | Understand what Tidegate is for now: the on-demand gate | [The on-demand gate](08-on-demand-gate.md) |
+| Understand the engine: schedules, locks, the router box, the threat model | [The engine](11-the-engine.md) |
 | Learn the technologies it is built from (pf, DNS, launchd, code signing…) | [Concepts](10-concepts.md) |
 | See every known gap that is not fixed yet | [Open gaps](09-open-gaps.md) |
 | See what has actually been tested | [Verification](verification.md) |

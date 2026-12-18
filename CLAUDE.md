@@ -205,6 +205,7 @@ docs/07-menu-bar-app.md          the menu bar app's UI and app/service boundary
 docs/08-on-demand-gate.md        the gate: purpose, threat model, design, phases
 docs/09-open-gaps.md             every known unfixed gap; update it when one closes
 docs/10-concepts.md              the technologies used, in plain words, to learn from
+docs/11-the-engine.md            the self-control engine under the gate, for readers
 box/                             Layer 0 — hardware box (Phase 1)
 macos/                           Layer 1 — menu bar app + helper
 ios/                             Layer 2 — Screen Time app
