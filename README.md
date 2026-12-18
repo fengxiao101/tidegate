@@ -1,7 +1,3 @@
-
-
-https://github.com/user-attachments/assets/06166c07-c4e2-43d4-a5bc-88ec7e819844
-
 # Tidegate
 
 [![checks](https://github.com/fengxiao101/tidegate/actions/workflows/checks.yml/badge.svg)](https://github.com/fengxiao101/tidegate/actions/workflows/checks.yml)
@@ -12,9 +8,9 @@ https://github.com/user-attachments/assets/06166c07-c4e2-43d4-a5bc-88ec7e819844
 rest of the time.**
 
 ## Demo
-<!-- DEMO VIDEO: drop docs/media/tidegate-demo.mp4 here in GitHub's web
-     editor, on its own line, then delete the thumbnail line below. GitHub
-     plays a dropped video inline only if it is 10 MB or less. -->
+https://github.com/user-attachments/assets/06166c07-c4e2-43d4-a5bc-88ec7e819844
+
+
 
 1. **One click turns it on.** Browsing works as before.
 2. **A hidden program moves in** and tries to reach its server every 15
