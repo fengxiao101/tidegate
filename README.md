@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/06166c07-c4e2-43d4-a5bc-88ec7e819844
+
 # Tidegate
 
 [![checks](https://github.com/fengxiao101/tidegate/actions/workflows/checks.yml/badge.svg)](https://github.com/fengxiao101/tidegate/actions/workflows/checks.yml)
@@ -8,12 +12,9 @@
 rest of the time.**
 
 ## Demo
-
 <!-- DEMO VIDEO: drop docs/media/tidegate-demo.mp4 here in GitHub's web
      editor, on its own line, then delete the thumbnail line below. GitHub
      plays a dropped video inline only if it is 10 MB or less. -->
-
-<a href="docs/media/tidegate-demo.mp4?raw=true"><img src="docs/media/tidegate-demo-poster.png" alt="Watch the one-minute demo: Tidegate's menu, after its owner comes back, naming a hidden program it stopped while they were away"></a>
 
 1. **One click turns it on.** Browsing works as before.
 2. **A hidden program moves in** and tries to reach its server every 15
