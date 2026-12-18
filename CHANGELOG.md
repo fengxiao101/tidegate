@@ -6,6 +6,13 @@ will be listed here.
 
 ## Unreleased
 
+### Found testing the end-of-pause notice (2026-12-19)
+
+- **Settings › Go Offline closed when you pointed at it.** The menu app
+  re-reads the service's status every second, and each read redrew the
+  open menu even when nothing had changed, which shut the submenu. It now
+  redraws only when something changed (docs/09, M14).
+
 ### Checks that pass for the right reason, and less repeated code (2026-12-18)
 
 - The box's install proof no longer fails on a slow CI machine: every

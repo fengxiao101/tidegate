@@ -149,9 +149,9 @@ final class MenuBarModel: ObservableObject {
 
     func refresh() {
         let settings = GateSettings.load()
-        strict = settings.strictWhilePresent
-        remoteAccess = settings.remoteAccess
-        watchUntil = settings.watching(at: Date()) ? settings.watchUntil : nil
+        update(\.strict, settings.strictWhilePresent)
+        update(\.remoteAccess, settings.remoteAccess)
+        update(\.watchUntil, settings.watching(at: Date()) ? settings.watchUntil : nil)
         let loaded = ServiceStatus.load()
         status = loaded.status
         statusError = loaded.error
@@ -159,14 +159,23 @@ final class MenuBarModel: ObservableObject {
             self.unconfirmed = nil
         }
         let previous = state
-        state = MenuState.derive(
+        update(\.state, MenuState.derive(
             status: status,
             readError: loaded.error,
             installed: FileManager.default.fileExists(atPath: InstallPaths.plist),
             pending: unconfirmed,
             now: Date()
-        )
+        ))
         if MenuState.pauseEndedOnItsOwn(from: previous, to: state) { announcePauseEnded() }
+    }
+
+    /// GOTCHA: assigning a @Published property publishes even when nothing
+    /// changed, and each publish redraws the menu, which shut an open
+    /// submenu: Go Offline vanished on hover (VM, 2026-12-19). refresh()
+    /// runs every second, so it assigns only real changes.
+    private func update<Value: Equatable>(_ property: ReferenceWritableKeyPath<MenuBarModel, Value>,
+                                          _ value: Value) {
+        if self[keyPath: property] != value { self[keyPath: property] = value }
     }
 
     /// The person may have walked away expecting to stay offline.
@@ -276,7 +285,7 @@ final class MenuBarModel: ObservableObject {
         guard !isPreview, FileManager.default.fileExists(atPath: InstallPaths.plist) else { return }
         client.stoppedPrograms(reply: { list, failure in
             Task { @MainActor in
-                if let list { self.stopped = list }
+                if let list { self.update(\.stopped, list) }
                 if let failure { self.sendError = failure }
             }
         }, unreachable: offerPairing)
