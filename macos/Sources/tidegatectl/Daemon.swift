@@ -492,6 +492,7 @@ func runDaemon(_ options: Options) throws -> Int32 {
             if !batch.isEmpty {
                 // Each refused connection counted once, not once per retry.
                 let outcomes = retries.firstTries(judge(batch, state, watching: false))
+                traffic.gateOpened(outcomes)
                 gateLog.record(outcomes, present: state.presence == .present, awaySince: state.awaySince)
                 stopped.note(outcomes, wouldHave: false)
             }

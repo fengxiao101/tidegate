@@ -55,6 +55,9 @@ will be listed here.
   kept its old height, the content floating in an empty band. Whether a
   menu bar window shrinks turned out to depend on a race inside SwiftUI, so
   the menu now sets its window's height itself (docs/09, M13).
+- **The report no longer calls an unused opening a refusal.** curl tries
+  IPv4 and IPv6 at once; the gate opened both, curl used one, and the
+  report counted the other as refused (docs/09, A10).
 - **Pair is offered on opening the menu, whatever the state.** With
   Tidegate off, an updated app found out only when the switch was used.
 - **"Would have stopped" only when nothing in the list was really

@@ -294,6 +294,33 @@ final class TrafficRecordTests: XCTestCase {
         XCTAssertEqual(recorder.current.entries.values.first?.count, 1)
     }
 
+    func testAnAttemptTheGateOpenedButTheProgramNeverUsedIsNotARefusal() {
+        // docs/09 A10: curl tries IPv4 and IPv6 at once. The gate opened
+        // both; curl used IPv4, and the IPv6 retry never came.
+        let recorder = TrafficRecorder(directory: directory, now: at(14, 9), calendar: calendar)
+        let collector = TrafficCollector(recorder: recorder)
+        let socket = [SocketEntry(pid: 42, transport: .tcp, localPort: 50000, remoteAddress: "93.184.216.34",
+                                  remotePort: 443, connecting: true)]
+        collector.add(Self.record(.drop), away: true, at: at(14, 9, 0, 0))
+        collector.flush(now: at(14, 9, 0, 0), scan: { socket }, identify: { _ in Self.safari })
+        let attempt = BlockedAttempt(transport: .tcp, localAddress: "192.168.1.126", localPort: 50000,
+                                     remoteAddress: "93.184.216.34", remotePort: 443)
+        collector.gateOpened([AwayOpener.Outcome(attempt: attempt, verdict: .allow(.userStarted))],
+                             at: at(14, 9, 0, 1))
+        collector.flush(now: at(14, 9, 1), scan: { [] }, identify: { _ in nil })
+        XCTAssertFalse(recorder.current.entries.values.contains { !$0.allowed }, "no refusal recorded")
+
+        // The same drop, refused by the gate, is still a refusal.
+        let refused = TrafficRecorder(directory: directory, now: at(14, 9), calendar: calendar)
+        let other = TrafficCollector(recorder: refused)
+        other.add(Self.record(.drop), away: true, at: at(14, 9, 0, 0))
+        other.flush(now: at(14, 9, 0, 0), scan: { socket }, identify: { _ in Self.safari })
+        other.gateOpened([AwayOpener.Outcome(attempt: attempt, verdict: .deny(.unknownProgram))],
+                         at: at(14, 9, 0, 1))
+        other.flush(now: at(14, 9, 1), scan: { [] }, identify: { _ in nil })
+        XCTAssertTrue(refused.current.entries.values.contains { !$0.allowed }, "a refusal is still recorded")
+    }
+
     func testTheA10TraceSaysHowEachConnectionWasLabelled() {
         // Debugging aid for docs/09 A10: the report's side of each label, to
         // set beside the gate's "ATTRIB gate" lines.

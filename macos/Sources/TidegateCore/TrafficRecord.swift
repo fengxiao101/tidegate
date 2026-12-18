@@ -427,6 +427,9 @@ public final class TrafficCollector: @unchecked Sendable {
     /// kernel retries after about 1 s, then 3 s, then 7 s; a pass in time
     /// makes it one connection that waited, not a refusal (away, Strict).
     public static let waitSeconds = 10.0
+    /// How long the gate's openings are remembered: past the wait above, so
+    /// a held drop can still be matched to its opening when it expires.
+    public static let openedMemorySeconds = 60.0
 
     public struct Pending: Sendable {
         let record: PflogRecord
@@ -447,6 +450,13 @@ public final class TrafficCollector: @unchecked Sendable {
             remote = record.remoteAddress
             remotePort = record.remotePort
         }
+
+        init(_ attempt: BlockedAttempt) {
+            transport = attempt.transport
+            localPort = attempt.localPort
+            remote = attempt.remoteAddress
+            remotePort = attempt.remotePort
+        }
     }
 
     private let recorder: TrafficRecorder
@@ -460,8 +470,21 @@ public final class TrafficCollector: @unchecked Sendable {
     /// Dropped first tries waiting to see whether their retry passes. Only
     /// flush() touches it, on one queue.
     private var dropped: [Flow: (item: Pending, program: ProgramLabel?)] = [:]
+    /// Attempts the gate let through, and when. Written on the gate's
+    /// queue, under the lock.
+    private var opened: [Flow: Date] = [:]
 
     public init(recorder: TrafficRecorder) { self.recorder = recorder }
+
+    /// What the gate decided: each attempt it let through. One whose retry
+    /// never comes was given up by its program, not refused: curl tries
+    /// IPv4 and IPv6 at once and drops the slower (docs/09, A10).
+    public func gateOpened(_ outcomes: [AwayOpener.Outcome], at time: Date = Date()) {
+        lock.lock(); defer { lock.unlock() }
+        for outcome in outcomes where outcome.verdict?.allowed == true {
+            opened[Flow(outcome.attempt)] = time
+        }
+    }
 
     /// Packets the kernel dropped before we could read them.
     public func lost(_ count: Int) {
@@ -524,9 +547,19 @@ public final class TrafficCollector: @unchecked Sendable {
                    + Self.describe(flow, record, sockets, program))
             recorder.add(record, program: program, away: item.away, at: item.time)
         }
-        // Drops whose retry never passed are refusals.
+        lock.lock()
+        let openedByGate = opened
+        opened = opened.filter { now.secondsForExpiry(since: $0.value) < Self.openedMemorySeconds }
+        lock.unlock()
+        // Drops whose retry never passed are refusals, unless the gate let
+        // them through and the program simply never used the opening.
         for (flow, held) in dropped where now.secondsForExpiry(since: held.item.time) >= Self.waitSeconds {
             dropped[flow] = nil
+            if openedByGate[flow] != nil {
+                trace?("TRAFFIC abandoned (opened, never used) "
+                       + "\(flow.transport) :\(flow.localPort) -> \(flow.remote):\(flow.remotePort)")
+                continue
+            }
             trace?("TRAFFIC refused (no pass in \(Int(Self.waitSeconds)) s) "
                    + "\(flow.transport) :\(flow.localPort) -> \(flow.remote):\(flow.remotePort) "
                    + "label=\(Self.describe(held.program))")

@@ -829,6 +829,8 @@ _TABLE = [
     ("swift", AUDIT_REPORT_SWIFT, "review: a lost flood is only for information",
      "                level: .worthALook, rule: \"incomplete\",",
      "                level: .forInformation, rule: \"incomplete\",", "full"),
+    ("swift", TRAFFIC_SWIFT, "A10: an opening the program never used is reported as a refusal",
+     "            if openedByGate[flow] != nil {", "            if false {", "full"),
     ("swift", TRAFFIC_SWIFT, "review: a wait is reported as a refusal",
      "            if waited { recorder.addWaited(at: item.time) }\n",
      "", "full"),
