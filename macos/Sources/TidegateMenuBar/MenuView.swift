@@ -5,9 +5,9 @@
 // report. Everything rarer is in Settings, so the menu stays short.
 //
 // WATCH OUT: this is a menu bar *window* (MenuBarExtra .window style). It
-// keeps its views and its size between openings: anything that must be
-// fresh reloads on didBecomeKey, not onAppear (StoppedSection). It also
-// keeps its height when the content shrinks: docs/09, M13.
+// keeps its views between openings, so anything that must be fresh reloads
+// on didBecomeKey, not onAppear; and it may keep its height when the
+// content shrinks, so the menu sets it (MenuWindow).
 
 import AppKit
 import SwiftUI
@@ -15,6 +15,7 @@ import TidegateCore
 
 struct TidegateMenu: View {
     @EnvironmentObject private var model: MenuBarModel
+    @StateObject private var window = MenuWindow()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -26,6 +27,21 @@ struct TidegateMenu: View {
         }
         .padding(14)
         .frame(width: 320)
+        // Its natural height, measured as it changes, so the window follows.
+        .fixedSize(horizontal: false, vertical: true)
+        .background(GeometryReader { proxy in
+            Color.clear.onChange(of: proxy.size.height, initial: true) { _, height in window.fit(height) }
+        })
+        .background(WindowFinder(found: window))
+        // Asking the service on every opening also finds an app the service
+        // no longer trusts, in any state, so Pair is offered at once.
+        .onAppear(perform: model.loadStopped)
+        // GOTCHA: onAppear runs only on the first opening (see the header):
+        // the list stayed "Nothing yet" while the gate stopped a program 106
+        // times (VM, 2026-12-17). Opening the menu makes its window key.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            model.loadStopped()
+        }
     }
 
     @ViewBuilder
@@ -226,13 +242,6 @@ private struct StoppedSection: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-        }
-        .onAppear(perform: model.loadStopped)
-        // GOTCHA: onAppear runs only on the first opening (see the header):
-        // the list stayed "Nothing yet" while the gate stopped a program 106
-        // times (VM, 2026-12-17). Opening the menu makes its window key.
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
-            model.loadStopped()
         }
     }
 
@@ -586,5 +595,45 @@ extension MenuState {
     var isProtected: Bool {
         if case .protected = self { return true }
         return false
+    }
+}
+
+// MARK: - The window's height
+
+/// GOTCHA: a MenuBarExtra window grows with its content but may never
+/// shrink back, leaving the menu floating in an empty band (docs/09, M13).
+/// Whether it does turned on build details as small as one print line in a
+/// test app, so it is a race inside SwiftUI. Setting the height ourselves,
+/// as soon as the content's height changes, won every time in the VM.
+@MainActor
+final class MenuWindow: ObservableObject {
+    weak var window: NSWindow?
+
+    /// The window's height to the content's, its top edge kept under the
+    /// menu bar.
+    func fit(_ height: CGFloat) {
+        // After this layout pass: the window may still be resizing itself.
+        DispatchQueue.main.async { [weak self] in
+            guard let window = self?.window, height > 0 else { return }
+            let content = window.contentRect(forFrameRect: window.frame)
+            guard abs(content.height - height) > 0.5 else { return }
+            // A minimum left from a taller moment would refuse the shrink.
+            window.contentMinSize = NSSize(width: content.width, height: height)
+            let fitted = NSRect(x: content.minX, y: content.maxY - height, width: content.width, height: height)
+            window.setFrame(window.frameRect(forContentRect: fitted), display: true)
+        }
+    }
+}
+
+/// Hands the menu's NSWindow to MenuWindow once it exists.
+private struct WindowFinder: NSViewRepresentable {
+    let found: MenuWindow
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        DispatchQueue.main.async {
+            if found.window == nil { found.window = view.window }
+        }
     }
 }

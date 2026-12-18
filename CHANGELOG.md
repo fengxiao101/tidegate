@@ -51,9 +51,12 @@ will be listed here.
   service trusts only the exact app it was set up with. After an update,
   opening the menu showed only "Couldn't communicate with a helper
   application" and no way forward.
-- **Not fixed: the menu does not shrink back** when rows go or Tidegate is
-  switched off. Two attempts did not help in the VM; what is known is in
-  docs/09, M13.
+- **The menu shrinks back when rows go or Tidegate is switched off.** It
+  kept its old height, the content floating in an empty band. Whether a
+  menu bar window shrinks turned out to depend on a race inside SwiftUI, so
+  the menu now sets its window's height itself (docs/09, M13).
+- **Pair is offered on opening the menu, whatever the state.** With
+  Tidegate off, an updated app found out only when the switch was used.
 - **"Would have stopped" only when nothing in the list was really
   stopped.** The list outlives a reinstall, so real blocks from before can
   sit in it during the first week.

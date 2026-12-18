@@ -256,7 +256,8 @@ final class MenuBarModel: ObservableObject {
 
     /// Ask the service for "Stopped recently". Called when the menu opens.
     func loadStopped() {
-        guard !isPreview else { return }
+        // Not before setup: there is no service to ask yet.
+        guard !isPreview, FileManager.default.fileExists(atPath: InstallPaths.plist) else { return }
         client.stoppedPrograms(reply: { list, failure in
             Task { @MainActor in
                 if let list { self.stopped = list }
