@@ -339,6 +339,13 @@ class OneReleaseNumber(unittest.TestCase):
         self.assertIsNotNone(mac, "no version in Release.swift")
         self.assertEqual(mac.group(1), tidegate.__version__)
 
+    def test_the_menu_bar_app_carries_it_too(self):
+        import plistlib
+        import tidegate
+        with open(REPO_ROOT / "macos/App/Info.plist", "rb") as f:
+            app = plistlib.load(f)
+        self.assertEqual(app["CFBundleShortVersionString"], tidegate.__version__)
+
 
 if __name__ == "__main__":
     unittest.main()

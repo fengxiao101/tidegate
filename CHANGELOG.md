@@ -4,7 +4,15 @@ Versions follow [semantic versioning](https://semver.org). Before 1.0, any
 release may change the policy format or the install layout; each such change
 will be listed here.
 
-## Unreleased
+## 0.2.0 — 2026-12-19
+
+Tidegate becomes an on-demand internet gate for the Mac, with a menu bar
+app. On, the Mac's internet is closed until something you are doing needs
+it, and nothing on the internet can connect in; off, normal internet. The
+self-control engine of 0.1.0 stays, tested, and hidden from the app. Why
+and how: [README](README.md) and
+[`docs/08-on-demand-gate.md`](docs/08-on-demand-gate.md). The entries below
+are newest first.
 
 ### Found testing the end-of-pause notice (2026-12-19)
 

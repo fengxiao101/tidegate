@@ -245,8 +245,8 @@ reboot belong to `vm-proof.sh`, which has never run (docs/09, E2).
 - Safe Mode behavior for the Mac service.
 - The effect of a macOS update rewriting firewall configuration.
 - Any iPhone implementation; none exists.
-- The macOS menu bar app is not part of the v0.1.0 release; it has run
-  only from builds in the VM.
+- The macOS menu bar app, first released in v0.2.0, has run only from
+  builds in the VM.
 
 These gaps are tracked in the [roadmap](05-roadmap.md). They should remain
 visible in release notes and installation guides until the corresponding proof
