@@ -20,6 +20,8 @@ will be listed here.
 - VM run 11 confirmed A10 and G2 (53 of 54 checks). The one failure, the
   internet not back within one 5 s try after a resume, passed 18 times
   before; that check now waits up to 15 s and prints how long it took.
+- The end-of-pause notice arrives: in the VM, with notifications on, a
+  25-minute pause ended with "Internet pause ended" (docs/09, M8).
 
 ### Checks that pass for the right reason, and less repeated code (2026-12-18)
 
