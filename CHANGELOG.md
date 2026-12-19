@@ -17,6 +17,9 @@ will be listed here.
   (G2). docs/09 now says what VM runs 3 to 10, the overnight soak and the
   demo recording measured: G1, G10, G11, E1, A1, S1, S6 and W1 are
   narrowed, and E4 is fixed.
+- VM run 11 confirmed A10 and G2 (53 of 54 checks). The one failure, the
+  internet not back within one 5 s try after a resume, passed 18 times
+  before; that check now waits up to 15 s and prints how long it took.
 
 ### Checks that pass for the right reason, and less repeated code (2026-12-18)
 

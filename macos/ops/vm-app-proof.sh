@@ -63,6 +63,16 @@ localhost_up() { curl -s --max-time 3 "http://127.0.0.1:$LOCAL_PORT" | grep -q o
 gateway()      { route -n get default 2>/dev/null | awk '/gateway/ {print $2}'; }
 lan_up()       { ping -c 1 -t 3 "$(gateway)"; }
 has_address()  { [[ -n "$(ipconfig getifaddr en0)" ]]; }
+# The internet back after a block lifts: tries for up to 15 s and says how
+# long it took. Run 11 (2026-12-19) failed one 5 s try right after a resume
+# that 18 earlier tries passed; one try cannot tell slow from never.
+back_online() {
+    local start=$SECONDS
+    while (( SECONDS - start < 15 )); do
+        public_ip && { pass "$1 ($((SECONDS - start)) s)"; return; }
+    done
+    fail "$1 (not within 15 s)"
+}
 pf_table()     { pfctl -a tidegate -t "$1" -T show 2>/dev/null; }
 # Seconds since the last keyboard or mouse input: the daemon's presence
 # signal. 300 s without any and the gate counts you away (Presence.swift).
@@ -209,7 +219,7 @@ expect "local network gateway still answers" lan_up
 expect "the Mac kept its address" has_address
 "$CTL" pause off --commit >/dev/null
 expect "resume confirmed" wait_for phase available
-expect "public internet reachable again" public_ip
+back_online "public internet reachable again"
 
 say "== 2. timed pause, $TIMED_SECONDS s"
 "$CTL" pause on 1 --commit >/dev/null
@@ -253,7 +263,7 @@ expect "the daemon logged a refusal" grep -q "GATE  away: refused" /var/log/tide
 say "== 5. back"
 "$CTL" gate away 0 --commit >/dev/null
 expect "open again when you are back" wait_for gate.open true 10
-expect "public internet reachable again" public_ip
+back_online "public internet reachable again"
 
 say "== 6. the daily report (docs/08 §13)"
 # The daemon saves the day every 60 s, and counts a drop as refused only
