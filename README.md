@@ -23,10 +23,6 @@ Recorded with the real app on macOS in a test VM; only the diagram of the
 gate closing is drawn. The hidden program is a harmless stand-in that only
 tries to reach a website.
 
-> **Developer preview (v0.1). Do not rely on it yet.** It has been tested
-> in a macOS VM, not yet on a physical Mac or over days of use. Every known
-> gap is listed in [docs/09](docs/09-open-gaps.md).
-
 ## What it does
 
 A Mac is online day and night, and any program on it can reach the
@@ -150,9 +146,9 @@ connections when a pause starts, and restoring its rules if something
 replaces them. The latest run passed 53 of 54 checks (2026-12-19); the one
 miss was a timing check that had passed 18 times before and now waits
 longer. The test suite caught all 286 defects planted in the code on
-purpose (CI, 2026-12-19). Not yet tried: a physical Mac on Wi-Fi, or days of running.
-Details are in [Verification](docs/verification.md) and
-[docs/09](docs/09-open-gaps.md).
+purpose (CI, 2026-12-19). Not yet tried: a physical Mac on Wi-Fi, or days
+of running. Details are in [Verification](docs/verification.md), and every
+known gap is in [docs/09](docs/09-open-gaps.md).
 
 ## The engine underneath
 

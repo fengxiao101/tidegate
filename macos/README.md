@@ -17,11 +17,11 @@ rules). Its one real advantage over the box: **the enforcer and the blocked
 machine are the same computer**, so it can prove the rules stop packets
 instead of only reporting what it intended.
 
-**Before installing this developer preview anywhere, read
-`docs/03-installing-safely.md`.** It
-covers the throwaway VM to try it in first, the recovery card to print, and
-the one decision that determines whether any of this has teeth (whether the
-person being blocked holds root).
+**Before installing Tidegate on any Mac, read
+`docs/03-installing-safely.md`.** It covers the throwaway VM to try it in
+first, the recovery card to print, and the one decision that determines
+whether any of this has teeth (whether the person being blocked holds
+root).
 
 ```
 Sources/TidegateCore/   policy, schedule, pf rules, probes — no I/O but pfctl
